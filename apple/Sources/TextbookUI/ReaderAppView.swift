@@ -41,6 +41,7 @@ struct FeedReaderView: View {
     @State private var showsFeedManagement = false
     @StateObject private var model: FeedReaderModel
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(dataDirectory: URL?) {
         _model = StateObject(wrappedValue: FeedReaderModel(dataDirectory: dataDirectory))
@@ -77,34 +78,18 @@ struct FeedReaderView: View {
             .toolbar { managementButton }
         } content: {
             Group {
-                if model.isLoading {
-                    ProgressView("保存済み記事を読み込み中")
-                } else if let failure = model.libraryFailure {
-                    VStack {
-                        ContentUnavailableView("保存領域を読み込めません", systemImage: "externaldrive.badge.exclamationmark",
-                                               description: Text(failure))
-                        Button("保存領域を再読み込み") { Task { await model.initialize() } }
-                            .accessibilityIdentifier("retry-library")
+                if scrollsControls {
+                    // A pinned status area can consume the entire compact screen
+                    // at accessibility sizes. Keep controls and every reader state
+                    // in one scroll context, without reducing the chosen font.
+                    List(selection: $model.selectedArticleID) {
+                        controls.buttonStyle(.borderless)
+                            .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
+                        readingContent(inCollection: true)
                     }
-                } else if model.showsSearchResults && model.isSearching && model.searchResults.isEmpty {
-                    ProgressView("すべての保存済み記事を検索中")
-                        .accessibilityIdentifier("article-search-loading")
-                } else if model.visibleArticles.isEmpty {
-                    VStack {
-                        ContentUnavailableView(
-                            searchEmptyTitle,
-                            systemImage: model.showsSearchResults ? "magnifyingglass" : (model.showsBookmarksOnly ? "bookmark" : "newspaper"),
-                            description: Text(!model.libraryWritesAvailable ? "全体の検査が完了すると、保存・検索を利用できます。" : model.showsSearchResults ? (model.searchMessage ?? "検索条件を変えてお試しください。") : (model.showsBookmarksOnly ? "記事を開いてブックマークすると、ここに表示されます。" : "管理画面からフィードを追加するか、更新状況を確認してください。"))
-                        )
-                        if !model.showsSearchResults { managementButton }
-                        if model.showsSearchResults && (model.searchFailed || model.searchPreparing) {
-                            Button("検索を再試行") { model.retrySearch() }
-                                .accessibilityIdentifier("article-search-retry")
-                        }
-                    }
-                    .accessibilityIdentifier("article-search-empty")
+                    .listStyle(.plain)
                 } else {
-                    articleCollection
+                    readingContent(inCollection: false)
                 }
             }
             #if os(macOS)
@@ -116,7 +101,7 @@ struct FeedReaderView: View {
             .navigationTitle(filterTitle)
             .searchable(text: $model.searchText, placement: searchFieldPlacement, prompt: model.isPreparingSearch ? "検索を準備中" : "原文・保存済み日本語訳を検索")
             .accessibilityIdentifier("article-search-field")
-            .safeAreaInset(edge: .top) { controls }
+            .safeAreaInset(edge: .top) { if !scrollsControls { controls } }
         } detail: {
             if let article = model.selectedArticle {
                 ArticleDetailView(article: article, model: model)
@@ -129,6 +114,57 @@ struct FeedReaderView: View {
         .task { await model.initialize() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } }
+        }
+    }
+
+    private var scrollsControls: Bool {
+        #if os(iOS)
+        dynamicTypeSize.isAccessibilitySize
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder
+    private func readingContent(inCollection: Bool) -> some View {
+        if model.isLoading {
+            ProgressView("保存済み記事を読み込み中")
+        } else if let failure = model.libraryFailure {
+            VStack {
+                ContentUnavailableView("保存領域を読み込めません", systemImage: "externaldrive.badge.exclamationmark",
+                                       description: Text(failure))
+                Button("保存領域を再読み込み") { Task { await model.initialize() } }
+                    .accessibilityIdentifier("retry-library")
+            }
+        } else if model.showsSearchResults && model.isSearching && model.searchResults.isEmpty {
+            ProgressView("すべての保存済み記事を検索中")
+                .accessibilityIdentifier("article-search-loading")
+        } else if model.visibleArticles.isEmpty {
+            VStack {
+                ContentUnavailableView(
+                    searchEmptyTitle,
+                    systemImage: model.showsSearchResults ? "magnifyingglass" : (model.showsBookmarksOnly ? "bookmark" : "newspaper"),
+                    description: Text(!model.libraryWritesAvailable ? "全体の検査が完了すると、保存・検索を利用できます。" : model.showsSearchResults ? (model.searchMessage ?? "検索条件を変えてお試しください。") : (model.showsBookmarksOnly ? "記事を開いてブックマークすると、ここに表示されます。" : "管理画面からフィードを追加するか、更新状況を確認してください。"))
+                )
+                if !model.showsSearchResults { managementButton }
+                if model.showsSearchResults && (model.searchFailed || model.searchPreparing) {
+                    Button("検索を再試行") { model.retrySearch() }
+                        .accessibilityIdentifier("article-search-retry")
+                }
+            }
+            .accessibilityIdentifier("article-search-empty")
+        } else if inCollection {
+            articleLinks
+            searchPageControls
+        } else {
+            articleCollection
+        }
+    }
+
+    private var articleLinks: some View {
+        ForEach(model.visibleArticles) { article in
+            NavigationLink(value: article.id) { articleRow(article) }
+                .accessibilityIdentifier("article-" + article.id)
         }
     }
 
@@ -150,10 +186,7 @@ struct FeedReaderView: View {
         }
         #else
         List(selection: $model.selectedArticleID) {
-            ForEach(model.visibleArticles) { article in
-                NavigationLink(value: article.id) { articleRow(article) }
-                    .accessibilityIdentifier("article-" + article.id)
-            }
+            articleLinks
             searchPageControls
         }
         #endif
@@ -234,10 +267,23 @@ struct FeedReaderView: View {
 
     private var managementButton: some View {
         Button { showsFeedManagement = true } label: {
-            Label("フィードを管理", systemImage: "list.bullet.rectangle")
+            controlLabel("フィードを管理", systemImage: "list.bullet.rectangle")
         }
         .accessibilityIdentifier("manage-feeds")
         .keyboardShortcut("m", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder
+    private func controlLabel(_ title: String, systemImage: String) -> some View {
+        if scrollsControls {
+            HStack(alignment: .firstTextBaseline) {
+                Image(systemName: systemImage)
+                Text(title).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            Label(title, systemImage: systemImage)
+        }
     }
 
     private var filterTitle: String {
@@ -252,9 +298,13 @@ struct FeedReaderView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(filterTitle).font(.headline)
                 .accessibilityIdentifier("article-filter")
-            ViewThatFits(in: .horizontal) {
-                HStack { managementButton; Spacer(); refreshButton }
+            if scrollsControls {
                 VStack(alignment: .leading) { managementButton; refreshButton }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack { managementButton; Spacer(); refreshButton }
+                    VStack(alignment: .leading) { managementButton; refreshButton }
+                }
             }
             if model.isRefreshing {
                 RefreshProgressView(model: model)
@@ -299,7 +349,7 @@ struct FeedReaderView: View {
 
     private var refreshButton: some View {
         Button { Task { await model.refresh() } } label: {
-            Label("再読み込み", systemImage: "arrow.clockwise")
+            controlLabel("再読み込み", systemImage: "arrow.clockwise")
         }
         .disabled(!model.libraryWritesAvailable || model.isRefreshing || model.isLoading || model.libraryFailure != nil)
         .accessibilityIdentifier("refresh-feeds")

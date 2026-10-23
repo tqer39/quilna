@@ -96,6 +96,8 @@ This is file exchange, not automatic synchronization, publishing, collaborative 
 
 Open “フィードを管理” (Manage feeds) to add URLs, inspect feed status, retry, or unsubscribe.
 On Mac, Command-Shift-M opens management and Escape closes it. Opening or closing management preserves search/filter selection.
+At accessibility Dynamic Type sizes on iOS, controls and status scroll with the reader content so they cannot pin article rows below the screen.
+Management and refresh labels can wrap. Ordinary iOS text sizes and macOS retain their pinned controls; font sizes are not capped.
 The button for adding Apple Developer News subscribes to the actual official RSS feed.
 For another feed, enter its HTTPS URL. URLs with embedded credentials are rejected.
 Updates use ETag / Last-Modified conditions, and articles retain their IDs when saved.
@@ -159,6 +161,20 @@ RSS, bookmarks, and textbook behavior are validated in the Simulator; actual tra
 Direct retrieval of posts from X users is not connected.
 LocalRSS is a plugin for saving existing RSS feeds; fetching from X requires a separate provider.
 An X Premium subscription is not treated as a free X API allowance. X authentication and API purchases are not performed automatically.
+
+### Accessibility layout regression
+
+Use dedicated synthetic data with retained articles/Japanese/bookmarks and many failed feeds; do not use live subscriptions for the failure case.
+This native regression covers layout that the model unit tests do not render.
+
+1. On an iPhone Simulator, record the current text size and select the largest accessibility size.
+2. Scroll the article list: controls/status must scroll away, a complete article row must become readable, and opening it must show the retained original/Japanese.
+3. Return to management. Check wrapped action labels, scroll to a feed's retry/unsubscribe actions, and cancel the retention confirmation.
+4. Exercise no-result search and more than 50 results/paging. Change between ordinary and accessibility sizes while a query/filter is active; keep its state and reachable content.
+5. On Mac, use Command-Shift-M and Escape, keyboard search/row navigation, and verify the selected article is retained around management.
+6. Compare saved article/translation/bookmark/subscription values before/after and restore the Simulator's original text size.
+
+Keep observed failures and exact source/bundle identities. This does not substitute for spoken VoiceOver or physical-device acceptance.
 
 ## Run on macOS
 
