@@ -43,6 +43,7 @@ public struct GenerationSource: Codable, Equatable, Sendable, Identifiable {
     public let title: String
     public let url: URL?
     public let publishedAt: Date?
+    public let updatedAt: Date?
     public let capturedAt: Date
     public let sourceFingerprint: String
     public let excerpt: String
@@ -68,7 +69,7 @@ public struct GenerationSource: Codable, Equatable, Sendable, Identifiable {
             )
         } else { self.translation = nil }
         self.id = id; articleID = article.id; feedID = article.feedID; remoteID = article.remoteID
-        title = article.title; url = article.url; publishedAt = article.publishedAt
+        title = article.title; url = article.url; publishedAt = article.publishedAt; updatedAt = article.updatedAt
         self.capturedAt = capturedAt; sourceFingerprint = article.sourceFingerprint; self.excerpt = excerpt
         try validate()
     }
@@ -83,7 +84,8 @@ public struct GenerationSource: Codable, Equatable, Sendable, Identifiable {
               GenerationValidation.text(excerpt, maximum: Self.maximumExcerptBytes),
               GenerationValidation.digest(sourceFingerprint),
               capturedAt.timeIntervalSinceReferenceDate.isFinite,
-              publishedAt?.timeIntervalSinceReferenceDate.isFinite ?? true else {
+              publishedAt?.timeIntervalSinceReferenceDate.isFinite ?? true,
+              updatedAt?.timeIntervalSinceReferenceDate.isFinite ?? true else {
             throw GenerationError.invalidSource
         }
         if let url {

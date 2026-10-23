@@ -142,7 +142,7 @@ final class FeedLibrarySearchTests: XCTestCase {
         let secondDocumentID = try raw.scalar("SELECT document_id FROM article_search_documents WHERE article_id='legacy'")
         XCTAssertEqual(reopenedPage.results.map(\.article.id), ["legacy"])
         XCTAssertEqual(secondDocumentID, firstDocumentID)
-        XCTAssertEqual(try raw.scalar("PRAGMA user_version"), 1)
+        XCTAssertEqual(try raw.scalar("PRAGMA user_version"), 2)
     }
 
     func testRawSourceMutationInvalidatesIndex() async throws {

@@ -5,6 +5,58 @@ import CSQLite
 
 @MainActor
 final class FeedLibraryRegressionTests: XCTestCase {
+    func testPublisherDatesStayDistinctAcrossParserStorageAndSearch() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = URL(string: "https://dates.example/feed")!
+        let xml = """
+        <feed xmlns="http://www.w3.org/2005/Atom"><title>Dates</title>
+          <entry><id>both</id><title>Date evidence</title><content>Original text</content>
+          <published>2026-01-02T03:04:05Z</published><updated>2026-02-03T04:05:06Z</updated></entry>
+          <entry><id>updated-only</id><title>Updated only</title><updated>2026-03-04T05:06:07Z</updated></entry>
+          <entry><id>invalid-published</id><title>Invalid published</title><published>invalid</published>
+          <updated>2026-03-04T05:06:07Z</updated></entry>
+        </feed>
+        """
+        let parsed = try RSSFeedParser().parse(data: Data(xml.utf8), responseURL: url)
+        let both = try XCTUnwrap(parsed.articles.first { $0.remoteID == "both" })
+        XCTAssertNotNil(both.publishedAt)
+        XCTAssertNotEqual(both.publishedAt, both.updatedAt)
+        for article in parsed.articles where article.remoteID != "both" {
+            XCTAssertNil(article.publishedAt)
+            XCTAssertNotNil(article.updatedAt)
+        }
+        let store = try FeedLibraryStore(directory: directory)
+        try await store.saveFetchedFeed(parsed)
+        try await store.setBookmarked(articleID: both.id, bookmarked: true)
+        let reopened = try FeedLibraryStore(directory: directory)
+        let stored = try await reopened.articles()
+        XCTAssertEqual(Set(stored.map(\.id)), Set(parsed.articles.map(\.id)))
+        for original in parsed.articles { XCTAssertEqual(stored.first { $0.id == original.id }, original) }
+        let bookmarks = try await reopened.bookmarkedArticles()
+        XCTAssertEqual(bookmarks, [both])
+        let search = try await reopened.searchArticles(ArticleSearchRequest(text: "evidence"))
+        XCTAssertEqual(search.results.map(\.article), [both])
+        let snapshot = try GenerationSource(article: both, excerpt: both.content)
+        XCTAssertEqual(snapshot.publishedAt, both.publishedAt)
+        XCTAssertEqual(snapshot.updatedAt, both.updatedAt)
+        let request = try PreparedGenerationRequest(GenerationRequest(learningGoal: "Track source dates", sources: [snapshot]))
+        XCTAssertEqual(try PreparedGenerationRequest(data: request.data).value.sources.first?.updatedAt, both.updatedAt)
+        let refreshed = try RSSFeedParser().parse(data: Data(xml.replacingOccurrences(of: "2026-02-03T04:05:06Z", with: "2026-05-06T07:08:09Z").utf8), responseURL: url)
+        try await reopened.saveFetchedFeed(refreshed)
+        let current = try await reopened.articles()
+        XCTAssertNotEqual(current.first { $0.id == both.id }?.updatedAt, snapshot.updatedAt)
+        XCTAssertEqual(try PreparedGenerationRequest(data: request.data).value.sources.first?.updatedAt, both.updatedAt)
+
+    }
+
+    func testRSSPublicationDoesNotInventUpdateTimestamp() throws {
+        let xml = "<rss><channel><item><guid>rss</guid><title>RSS</title><pubDate>Wed, 02 Oct 2002 13:00:00 GMT</pubDate></item></channel></rss>"
+        let feed = try RSSFeedParser().parse(data: Data(xml.utf8), responseURL: URL(string: "https://dates.example/rss")!)
+        XCTAssertNotNil(feed.articles.first?.publishedAt)
+        XCTAssertNil(feed.articles.first?.updatedAt)
+    }
+
     func testSummaryFallbackDoesNotDecodePlainTextTwice() throws {
         let xml = """
         <rss><channel><item><guid>escaped</guid><title>Source</title>
@@ -306,6 +358,7 @@ final class FeedLibraryRegressionTests: XCTestCase {
         XCTAssertEqual(feed.articles[0].summary, "要約 本文")
         XCTAssertEqual(feed.articles[0].content, "完全 本文")
         XCTAssertNotNil(feed.articles[0].publishedAt)
+        XCTAssertNil(feed.articles[0].updatedAt)
     }
 
     func testAtomXHTMLChildrenDoNotReplaceEntryMetadata() throws {
@@ -472,7 +525,8 @@ final class FeedLibraryRegressionTests: XCTestCase {
         let feed = try RSSFeedParser().parse(data: Data(xml.utf8), responseURL: source)
         let unbookmarked = FeedArticle(id: "unbookmarked", feedID: feed.id, title: "discard", url: nil)
         let storedFeed = ParsedFeed(id: feed.id, sourceURL: feed.sourceURL, title: feed.title, articles: feed.articles + [unbookmarked])
-        XCTAssertNotNil(feed.articles[0].publishedAt)
+        XCTAssertNil(feed.articles[0].publishedAt)
+        XCTAssertNotNil(feed.articles[0].updatedAt)
         XCTAssertEqual(feed.articles[0].url?.absoluteString, "https://assets.example/path/article")
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

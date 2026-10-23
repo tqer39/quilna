@@ -70,7 +70,7 @@ final class FeedLibraryQueryTests: XCTestCase {
         let article = FeedArticle(
             id: "legacy-article", feedID: subscription.id, remoteID: "legacy-remote", title: "Legacy",
             url: URL(string: "https://legacy.example/article"), summary: "元の要約", content: "元の本文",
-            publishedAt: Date(timeIntervalSinceReferenceDate: 123)
+            publishedAt: nil
         )
         let translation = ArticleTranslation(
             articleID: article.id, sourceFingerprint: article.sourceFingerprint,
@@ -92,9 +92,12 @@ final class FeedLibraryQueryTests: XCTestCase {
         XCTAssertEqual(reopenedArticles, [article])
         XCTAssertEqual(reopenedBookmarks, [article])
         XCTAssertEqual(reopenedTranslation, translation)
+        XCTAssertNil(reopenedArticles.first?.publishedAt)
+        XCTAssertNil(reopenedArticles.first?.updatedAt)
         let inspected = try QueryTestDatabase(url: database)
         XCTAssertEqual(try inspected.scalarInteger("SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('articles_published_id','articles_feed_published_id')"), 2)
-        XCTAssertEqual(try inspected.scalarInteger("PRAGMA user_version"), 1)
+        XCTAssertEqual(try inspected.scalarInteger("SELECT CAST(published AS INTEGER) FROM articles WHERE id='legacy-article'"), 123)
+        XCTAssertEqual(try inspected.scalarInteger("PRAGMA user_version"), 2)
     }
 
     func testOpeningFullyIndexedStoreDoesNotRequireWriterLock() async throws {

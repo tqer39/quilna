@@ -202,6 +202,8 @@ struct TextbookGenerationView: View {
                     if let url = source.url { Text(url.absoluteString).font(.caption).textSelection(.enabled) }
                     else { Text("元記事URLの提供なし").font(.caption) }
                     if let date = source.publishedAt { Text("フィードの公開日: " + date.formatted()).font(.caption) }
+                    else { Text("フィードの公開日: 不明").font(.caption) }
+                    if let date = source.updatedAt { Text("フィードの更新日: " + date.formatted()).font(.caption) }
                     Text("出典の固定日時: " + source.capturedAt.formatted()).font(.caption)
                     Text(source.translation == nil ? "翻訳への参照なし" : "保存済み日本語訳への参照あり（訳文は送信しません）").font(.caption)
                 }

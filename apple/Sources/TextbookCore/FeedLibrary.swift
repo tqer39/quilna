@@ -15,11 +15,12 @@ public struct FeedArticle: Codable, Equatable, Sendable, Identifiable {
     public let summary: String
     public let content: String
     public let publishedAt: Date?
+    public let updatedAt: Date?
 
     public init(id: String, feedID: String, remoteID: String? = nil, title: String,
-                url: URL?, summary: String = "", content: String = "", publishedAt: Date? = nil) {
+                url: URL?, summary: String = "", content: String = "", publishedAt: Date? = nil, updatedAt: Date? = nil) {
         self.id = id; self.feedID = feedID; self.remoteID = remoteID; self.title = title
-        self.url = url; self.summary = summary; self.content = content; self.publishedAt = publishedAt
+        self.url = url; self.summary = summary; self.content = content; self.publishedAt = publishedAt; self.updatedAt = updatedAt
     }
 
     /// The exact body presented to Translation and stored beside the translated text.
@@ -270,7 +271,7 @@ private final class XMLFeedCollector: NSObject, XMLParserDelegate {
             let stable = remoteID?.isEmpty == false ? remoteID! : FeedDigest.hex(fallback)
             articles.append(FeedArticle(id: FeedDigest.hex(feedID + "\u{0}" + stable), feedID: feedID, remoteID: remoteID,
                 title: title, url: link, summary: summary, content: content,
-                publishedAt: FeedDate.parse(current.published ?? current.updated ?? current.values["pubdate"]?.rendered ?? current.values["published"]?.rendered ?? current.values["updated"]?.rendered)))
+                publishedAt: FeedDate.parse(current.published), updatedAt: FeedDate.parse(current.updated)))
             entry = nil
         }
         _ = path.popLast(); _ = bases.popLast(); _ = textKinds.popLast(); depth -= 1
@@ -540,7 +541,7 @@ private final class FeedSQLiteHandle: @unchecked Sendable {
 }
 
 public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
-    private static let version = 1
+    private static let version = 2
     private let connection: FeedSQLiteHandle
     private let beforeCommit: (@Sendable () -> Void)?
     private nonisolated let searchReader: FeedLibrarySearchReader
@@ -572,8 +573,8 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         self.beforeCommit = beforeCommit
         guard try Self.scalarText(opened, "PRAGMA quick_check") == "ok" else { throw FeedError.corrupted }
         let v = try Self.scalarInteger(opened, "PRAGMA user_version")
-        guard v == 0 || v == Self.version else { throw FeedError.unsupportedSchema(v) }
-        if v == 0 {
+        guard v == 0 || v == 1 || v == Self.version else { throw FeedError.unsupportedSchema(v) }
+        if v < Self.version {
             try Self.exec(opened, "BEGIN IMMEDIATE")
             do {
                 let lockedVersion = try Self.scalarInteger(opened, "PRAGMA user_version")
@@ -582,6 +583,13 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
                         throw FeedError.corrupted
                     }
                     try Self.exec(opened, Self.schema)
+                } else if lockedVersion == 1 {
+                    // Validate before any migration write; legacy publication values
+                    // may actually be Atom update dates. Preserve their sort key only.
+                    try Self.validateSchema(opened, version: 1)
+                    try FeedArticleSearchIndex.preflight(on: opened)
+                    try Self.validateRefreshHistory(opened)
+                    try Self.exec(opened, "ALTER TABLE articles ADD COLUMN source_published REAL;ALTER TABLE articles ADD COLUMN source_updated REAL;PRAGMA user_version=2;")
                 } else if lockedVersion != Self.version {
                     throw FeedError.unsupportedSchema(lockedVersion)
                 }
@@ -844,11 +852,11 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
 
     private func article(id: String) throws -> FeedArticle { guard let found = try readArticles(id: id).first else { throw FeedError.articleNotFound }; return found }
     private func save(_ a: FeedArticle, db: OpaquePointer) throws {
-        let s = try Self.prepare(db, "INSERT INTO articles(id,feed_id,remote_id,title,url,summary,content,published) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET remote_id=excluded.remote_id,title=excluded.title,url=excluded.url,summary=excluded.summary,content=excluded.content,published=excluded.published")
-        defer { sqlite3_finalize(s) }; try Self.bind(a.id, 1, s); try Self.bind(a.feedID, 2, s); try Self.bind(a.remoteID, 3, s); try Self.bind(a.title, 4, s); try Self.bind(a.url?.absoluteString, 5, s); try Self.bind(a.summary, 6, s); try Self.bind(a.content, 7, s); try Self.bind(a.publishedAt?.timeIntervalSinceReferenceDate, 8, s); guard sqlite3_step(s) == SQLITE_DONE else { throw FeedError.unavailable }
+        let s = try Self.prepare(db, "INSERT INTO articles(id,feed_id,remote_id,title,url,summary,content,published,source_published,source_updated) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET remote_id=excluded.remote_id,title=excluded.title,url=excluded.url,summary=excluded.summary,content=excluded.content,published=excluded.published,source_published=excluded.source_published,source_updated=excluded.source_updated")
+        defer { sqlite3_finalize(s) }; try Self.bind(a.id, 1, s); try Self.bind(a.feedID, 2, s); try Self.bind(a.remoteID, 3, s); try Self.bind(a.title, 4, s); try Self.bind(a.url?.absoluteString, 5, s); try Self.bind(a.summary, 6, s); try Self.bind(a.content, 7, s); try Self.bind((a.publishedAt ?? a.updatedAt)?.timeIntervalSinceReferenceDate, 8, s); try Self.bind(a.publishedAt?.timeIntervalSinceReferenceDate, 9, s); try Self.bind(a.updatedAt?.timeIntervalSinceReferenceDate, 10, s); guard sqlite3_step(s) == SQLITE_DONE else { throw FeedError.unavailable }
     }
     private func readArticles(feedID: String? = nil, bookmarked: Bool? = nil, limit: Int = 200, id: String? = nil) throws -> [FeedArticle] {
-        let columns = "a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content,a.published"
+        let columns = "a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content,a.source_published,a.source_updated"
         let boundedLimit = max(0, min(limit, 2_000))
         let sql: String
         var values: [String] = []
@@ -884,16 +892,19 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
             guard let parsed = URL(string: rawURL) else { throw FeedError.corrupted }
             url = parsed
         } else { url = nil }
-        let published: Date?
-        switch sqlite3_column_type(s, 7) {
-        case SQLITE_NULL: published = nil
+        let published = try date(s, 7)
+        let updated = try date(s, 8)
+        return FeedArticle(id: try text(s, 0), feedID: try text(s, 1), remoteID: try optionalText(s, 2), title: try text(s, 3), url: url, summary: try text(s, 5), content: try text(s, 6), publishedAt: published, updatedAt: updated)
+    }
+    private static func date(_ s: OpaquePointer, _ column: Int32) throws -> Date? {
+        switch sqlite3_column_type(s, column) {
+        case SQLITE_NULL: return nil
         case SQLITE_FLOAT, SQLITE_INTEGER:
-            let seconds = sqlite3_column_double(s, 7)
+            let seconds = sqlite3_column_double(s, column)
             guard seconds.isFinite else { throw FeedError.corrupted }
-            published = Date(timeIntervalSinceReferenceDate: seconds)
+            return Date(timeIntervalSinceReferenceDate: seconds)
         default: throw FeedError.corrupted
         }
-        return FeedArticle(id: try text(s, 0), feedID: try text(s, 1), remoteID: try optionalText(s, 2), title: try text(s, 3), url: url, summary: try text(s, 5), content: try text(s, 6), publishedAt: published)
     }
     private static func readSubscriptions(_ db: OpaquePointer) throws -> [FeedSubscription] {
         let s = try prepare(db, "SELECT id,url,title,etag,last_modified FROM subscriptions ORDER BY url")
@@ -926,7 +937,7 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
             }
         }
     }
-    private static let schema = "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,url TEXT NOT NULL UNIQUE,title TEXT,etag TEXT,last_modified TEXT);CREATE TABLE articles(id TEXT PRIMARY KEY,feed_id TEXT NOT NULL,remote_id TEXT,title TEXT NOT NULL,url TEXT,summary TEXT NOT NULL,content TEXT NOT NULL,published REAL);CREATE INDEX articles_feed_published ON articles(feed_id,published);CREATE TABLE bookmarks(article_id TEXT PRIMARY KEY REFERENCES articles(id));CREATE TABLE translations(article_id TEXT NOT NULL REFERENCES articles(id),source_fingerprint TEXT NOT NULL,target_language TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(article_id,target_language));PRAGMA user_version=1;"
+    private static let schema = "CREATE TABLE subscriptions(id TEXT PRIMARY KEY,url TEXT NOT NULL UNIQUE,title TEXT,etag TEXT,last_modified TEXT);CREATE TABLE articles(id TEXT PRIMARY KEY,feed_id TEXT NOT NULL,remote_id TEXT,title TEXT NOT NULL,url TEXT,summary TEXT NOT NULL,content TEXT NOT NULL,published REAL,source_published REAL,source_updated REAL);CREATE INDEX articles_feed_published ON articles(feed_id,published);CREATE TABLE bookmarks(article_id TEXT PRIMARY KEY REFERENCES articles(id));CREATE TABLE translations(article_id TEXT NOT NULL REFERENCES articles(id),source_fingerprint TEXT NOT NULL,target_language TEXT NOT NULL,title TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(article_id,target_language));PRAGMA user_version=2;"
     private struct ReadIndexColumn: Hashable, Sendable { let name: String; let descending: Bool }
     private struct ReadIndex: Sendable {
         let name: String
@@ -1023,14 +1034,15 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         }
     }
     private struct Column: Equatable { let name: String; let type: String; let notNull: Bool; let primaryKey: Int }
-    private static func validateSchema(_ db: OpaquePointer) throws {
+    private static func validateSchema(_ db: OpaquePointer, version: Int = FeedLibraryStore.version) throws {
         let expected: [(String, [Column])] = [
             ("subscriptions", [Column(name:"id",type:"TEXT",notNull:false,primaryKey:1),Column(name:"url",type:"TEXT",notNull:true,primaryKey:0),Column(name:"title",type:"TEXT",notNull:false,primaryKey:0),Column(name:"etag",type:"TEXT",notNull:false,primaryKey:0),Column(name:"last_modified",type:"TEXT",notNull:false,primaryKey:0)]),
             ("articles", [Column(name:"id",type:"TEXT",notNull:false,primaryKey:1),Column(name:"feed_id",type:"TEXT",notNull:true,primaryKey:0),Column(name:"remote_id",type:"TEXT",notNull:false,primaryKey:0),Column(name:"title",type:"TEXT",notNull:true,primaryKey:0),Column(name:"url",type:"TEXT",notNull:false,primaryKey:0),Column(name:"summary",type:"TEXT",notNull:true,primaryKey:0),Column(name:"content",type:"TEXT",notNull:true,primaryKey:0),Column(name:"published",type:"REAL",notNull:false,primaryKey:0)]),
             ("bookmarks", [Column(name:"article_id",type:"TEXT",notNull:false,primaryKey:1)]),
             ("translations", [Column(name:"article_id",type:"TEXT",notNull:true,primaryKey:1),Column(name:"source_fingerprint",type:"TEXT",notNull:true,primaryKey:0),Column(name:"target_language",type:"TEXT",notNull:true,primaryKey:2),Column(name:"title",type:"TEXT",notNull:true,primaryKey:0),Column(name:"body",type:"TEXT",notNull:true,primaryKey:0)])
         ]
-        for (table, required) in expected {
+        for (table, baseColumns) in expected {
+            let required = baseColumns + (table == "articles" && version >= 2 ? [Column(name:"source_published",type:"REAL",notNull:false,primaryKey:0), Column(name:"source_updated",type:"REAL",notNull:false,primaryKey:0)] : [])
             let statement = try prepare(db, "PRAGMA table_info(\(table))")
             defer { sqlite3_finalize(statement) }
             var actual: [Column] = []

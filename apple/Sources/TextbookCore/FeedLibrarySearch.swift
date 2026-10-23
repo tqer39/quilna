@@ -22,6 +22,12 @@ enum FeedArticleSearchIndex {
     private static let preparationSchema = "CREATE TABLE article_search_preparation(singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL CHECK(version=1),last_rowid INTEGER,processed INTEGER NOT NULL CHECK(processed>=0))"
 
     static func preflight(on db: OpaquePointer) throws {
+        // Schema migration already owns a write transaction. Borrow its snapshot
+        // without starting or committing a nested transaction.
+        if sqlite3_get_autocommit(db) == 0 {
+            try validateInstallation(db)
+            return
+        }
         // Validation and the optional preparation marker must share a snapshot:
         // another scene can complete preparation while this connection opens.
         try exec(db, "BEGIN")
@@ -652,8 +658,8 @@ actor FeedLibrarySearchReader {
               ORDER BY article_search_fts.rowid DESC
               LIMIT ?
             )
-            SELECT a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content,a.published,
-                   t.source_fingerprint,t.title,t.body,selected.order_id,selected.is_bookmarked
+            SELECT a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content,a.source_published,
+                   t.source_fingerprint,t.title,t.body,selected.order_id,selected.is_bookmarked,a.source_updated
             FROM selected
             JOIN articles a ON a.id=selected.article_id
             LEFT JOIN translations t ON t.article_id=a.id AND t.target_language='ja'
@@ -711,18 +717,23 @@ actor FeedLibrarySearchReader {
         if let rawURL, let parsed = URL(string: rawURL) { url = parsed }
         else if rawURL == nil { url = nil }
         else { throw ArticleSearchError.unavailable }
-        let published: Date?
-        if sqlite3_column_type(statement, 7) == SQLITE_NULL { published = nil }
-        else {
-            let seconds = sqlite3_column_double(statement, 7)
-            guard seconds.isFinite else { throw ArticleSearchError.unavailable }
-            published = Date(timeIntervalSinceReferenceDate: seconds)
-        }
+        let published = try date(statement, 7)
+        let updated = try date(statement, 13)
         return FeedArticle(
             id: try text(statement, 0), feedID: try text(statement, 1), remoteID: try optionalText(statement, 2),
             title: try text(statement, 3), url: url, summary: try text(statement, 5),
-            content: try text(statement, 6), publishedAt: published
+            content: try text(statement, 6), publishedAt: published, updatedAt: updated
         )
+    }
+
+    private func date(_ statement: OpaquePointer, _ column: Int32) throws -> Date? {
+        if sqlite3_column_type(statement, column) == SQLITE_NULL { return nil }
+        else {
+            guard [SQLITE_FLOAT, SQLITE_INTEGER].contains(sqlite3_column_type(statement, column)) else { throw ArticleSearchError.unavailable }
+            let seconds = sqlite3_column_double(statement, column)
+            guard seconds.isFinite else { throw ArticleSearchError.unavailable }
+            return Date(timeIntervalSinceReferenceDate: seconds)
+        }
     }
 
     private func text(_ statement: OpaquePointer, _ column: Int32) throws -> String {

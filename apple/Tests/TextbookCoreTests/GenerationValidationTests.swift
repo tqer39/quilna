@@ -17,6 +17,7 @@ final class GenerationValidationTests: XCTestCase {
         let restored = try PreparedGenerationRequest(data: request.data)
         XCTAssertEqual(restored.value.sources[0], snapshot)
         XCTAssertEqual(snapshot.publishedAt, article.publishedAt)
+        XCTAssertEqual(snapshot.updatedAt, article.updatedAt)
         XCTAssertEqual(snapshot.capturedAt, date)
         XCTAssertEqual(snapshot.remoteID, "version-one")
         XCTAssertEqual(snapshot.url, article.url)
@@ -202,7 +203,8 @@ final class GenerationValidationTests: XCTestCase {
     private func article(body: String? = nil) -> FeedArticle {
         FeedArticle(id: "article", feedID: "feed", remoteID: "version-one", title: "Models and tools",
                     url: URL(string: "https://example.com/models"), content: body ?? sourceText,
-                    publishedAt: Date(timeIntervalSinceReferenceDate: 813000000.0000001))
+                    publishedAt: Date(timeIntervalSinceReferenceDate: 813000000.0000001),
+                    updatedAt: Date(timeIntervalSinceReferenceDate: 813000100.0000001))
     }
 
     private func request() throws -> PreparedGenerationRequest {

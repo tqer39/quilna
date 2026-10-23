@@ -272,6 +272,8 @@ public struct TextbookReaderView: View {
                         if let url = source.url { Link("元の記事を開く", destination: url) }
                         else { Text("元記事URLの提供なし") }
                         if let published = source.publishedAt { Text("フィードの公開日: " + published.formatted()) }
+                        else { Text("フィードの公開日: 不明") }
+                        if let updated = source.updatedAt { Text("フィードの更新日: " + updated.formatted()) }
                         Text("出典の固定日時: " + source.capturedAt.formatted())
                         if let translation = source.translation {
                             Text("保存済み翻訳への参照: " + translation.targetLanguage)

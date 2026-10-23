@@ -28,7 +28,7 @@ The app does not execute arbitrary HTML / JavaScript or model-generated code.
 ### Textbook preparation, catalog and generation contract
 
 The Core now has bounded source snapshots, a whole-textbook draft/review contract, and an immutable SQLite textbook store.
-A request holds at most three selected original excerpts (6,000 UTF-8 bytes each), publication/capture dates, source fingerprints and links to the exact saved translations; translation bodies and answer history are not included.
+A request holds at most three selected original excerpts (6,000 UTF-8 bytes each), publication/update/capture dates, source fingerprints and links to the exact saved translations; translation bodies and answer history are not included.
 Drafts retain ordered prerequisites, objectives, explanations, worked examples and citations for questions and every choice explanation.
 Structural validation rejects missing prerequisites, quotes outside the selected excerpts and duplicate choices after whitespace normalization.
 A separate review must cover grounding, prerequisites, examples, question ambiguity, answer support and distractor explanations for every section, bound to the exact request/draft bytes.
@@ -44,7 +44,11 @@ Reopening preserves the pending cancellation and prevents retry until the operat
 Once saving begins, closing waits for its actual result because an already submitted write may commit.
 The default generation service remains disconnected: the normal app cannot send generation requests.
 Dedicated backend integration and live content evaluation remain pending.
-Separately preserving publisher update timestamps is still required; the current source value retains the existing feed publication date plus content fingerprint and capture date.
+Publisher publication and update timestamps are retained separately from parsing through storage, search and frozen textbook sources.
+An Atom update date is not substituted for a missing or invalid publication date. The source preview and citation details display both fields when supplied, and mark unknown publication dates explicitly.
+Feed-library schema v2 adds exact publisher-date columns while retaining the old timestamp used for list ordering.
+Legacy v1 timestamps may have represented an update date, so migration leaves the new fields unknown until a feed refresh; saved articles, bookmarks, translations, search identities and immutable textbook payloads are preserved.
+Older app builds reject schema v2; there is no automatic downgrade.
 Synthetic source preview, catalog reading and answer persistence were operated on macOS and iOS Simulator; cancellation/close behavior was operated in a macOS diagnostic using the same UI/model code.
 Automated regressions include cancellation-ignoring generation/review and save-only retry. Live provider sending, billing, physical-device validation and model-quality evaluation have not been performed.
 
