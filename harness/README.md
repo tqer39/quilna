@@ -301,7 +301,8 @@ The confirmed profile ID is recorded in model metadata. Tasks omitting `readPath
 An explicit empty list is refused so it cannot silently select the legacy policy.
 This does not freeze ignored-file contents: use existing protected files/artifact manifests for that. It is not a token/cost cap or model-quality result.
 To test actual native CLI turns and command reads without a real model, set `TSUMIKI_CODEX_BINARY` to the native executable when running `mise run harness:check`.
-The two optional fixtures use an empty Codex home and fixed loopback SSE responses: restricted reads refuse an unlisted synthetic file, while the legacy policy still reads it.
+The three optional fixtures use an empty Codex home and fixed loopback SSE responses: restricted file reads refuse an unlisted synthetic file, while the legacy policy still reads it.
+A directory grant also permits its Git-ignored descendant, verified with `git check-ignore`, while refusing a file outside that directory.
 They do not use real credentials or change the production adapter's provider/authentication guard. The `harness` product profile freezes this native test runner.
 Connecting to the model service itself still uses the network.
 A structured JSON schema is specified, and only a completed turn and its corresponding final output are accepted.

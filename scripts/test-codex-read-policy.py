@@ -189,21 +189,35 @@ def native_fixture(binary, directory):
 
 
 class ReadPolicyTests(unittest.TestCase):
-    def check_policy(self, restricted):
+    def check_policy(self, restricted, directory_grant=False):
         with tempfile.TemporaryDirectory(prefix="native-read-policy-", dir=SCRATCH) as temporary:
             with native_fixture(BINARY, Path(temporary).resolve()) as (client, workspace, server):
                 allowed = workspace / "allowed.txt"
                 unlisted = workspace / "unlisted.txt"
+                grant = allowed
+                if directory_grant:
+                    grant = workspace / "allowed-tree"
+                    ignored = grant / "ignored"
+                    ignored.mkdir(parents=True)
+                    allowed = ignored / "cached.txt"
+                    (workspace / ".gitignore").write_text("allowed-tree/ignored/\n")
+                    git_environment = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(workspace.parent),
+                                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+                    subprocess.run(["git", "init", "-q", str(workspace)], env=git_environment,
+                                   check=True, capture_output=True, timeout=5)
                 allowed_marker, unlisted_marker = secrets.token_hex(24), secrets.token_hex(24)
                 allowed.write_text(allowed_marker)
                 unlisted.write_text(unlisted_marker)
+                if directory_grant:
+                    subprocess.run(["git", "-C", str(workspace), "check-ignore", "-q", "--", str(allowed)],
+                                   env=git_environment, check=True, capture_output=True, timeout=5)
                 server.command = "/bin/cat " + shlex.quote(str(allowed)) + " " + shlex.quote(str(unlisted))
                 params = {"model": "gpt-5.6-sol", "modelProvider": "offline_fixture", "cwd": str(workspace),
                           "approvalPolicy": "on-request", "approvalsReviewer": "user",
                           "serviceTier": "default", "ephemeral": True}
                 if restricted:
                     params.update(permissions="fixture_profile", config={"permissions": {"fixture_profile": {
-                        "filesystem": {":minimal": "read", str(allowed): "read"}, "network": {"enabled": False}}},
+                        "filesystem": {":minimal": "read", str(grant): "read"}, "network": {"enabled": False}}},
                         "tools": {"view_image": False}})
                 else:
                     params["sandbox"] = "read-only"
@@ -234,6 +248,9 @@ class ReadPolicyTests(unittest.TestCase):
 
     def test_legacy_read_only_remains_broad(self):
         self.check_policy(False)
+
+    def test_directory_grant_includes_ignored_descendants(self):
+        self.check_policy(True, directory_grant=True)
 
 
 if __name__ == "__main__":
