@@ -34,6 +34,24 @@ export function usageCostMilliYen(policy, model, usage) {
   const divisor = 1000000000000000n;
   return Number((numerator + divisor - 1n) / divisor);
 }
+const additionContract = {
+  requestSchema,
+  bodyBytes: limits.bodyBytes,
+  async prepare(request, { sources, now }) {
+    const verified = validateSources(request, sources, now);
+    return {
+      sources: verified,
+      payload: {
+        question: request.question,
+        excerpt: request.excerpt,
+        sources: verified.map(({ id, body }) => ({ id, body })),
+      },
+    };
+  },
+  validate(raw, prepared) {
+    return validateDraft(raw, prepared.sources);
+  },
+};
 export class GenerationService {
   constructor({
     ledger,
@@ -44,6 +62,7 @@ export class GenerationService {
     sources = [],
     now = () => new Date(),
     timeoutMs = 5000,
+    contract = additionContract,
   }) {
     Object.assign(this, {
       ledger,
@@ -54,10 +73,11 @@ export class GenerationService {
       sources,
       now,
       timeoutMs,
+      contract,
     });
   }
   async propose(input) {
-    const request = requestSchema.parse(input);
+    const request = this.contract.requestSchema.parse(input);
     // Prepared provider transports cannot run through this service; only test injection is allowed.
     const candidate = modelSchema.safeParse(
       this.registry.find(
@@ -77,6 +97,8 @@ export class GenerationService {
       !model.dataConditionsAccepted
     )
       return { status: "model-unapproved" };
+    if (this.contract.id && adapter.contract !== this.contract.id)
+      return { status: "unconnected" };
     const now = this.now();
     const checked = policySchema.safeParse(this.policy);
     if (!checked.success || !fresh(checked.data.checkedAt, now))
@@ -93,16 +115,16 @@ export class GenerationService {
       model.outputUsdMicrosPerMillion === null
     )
       return { status: "cost-unconfigured" };
-    const sources = validateSources(request, this.sources, now);
-    const payload = {
-      question: request.question,
-      excerpt: request.excerpt,
-      sources: sources.map(({ id, body }) => ({ id, body })),
-    };
+    const prepared = await this.contract.prepare(request, {
+      sources: this.sources,
+      now,
+      ledger: this.ledger,
+    });
+    const { sources, payload } = prepared;
     // Resource cap only. Provider transports count the complete prompt/schema after reservation.
     if (
       new TextEncoder().encode(JSON.stringify(payload)).byteLength >
-      limits.bodyBytes
+      this.contract.bodyBytes
     )
       return { status: "input-limit" };
     const requestDigest = await digest({ request, sources, model });
@@ -208,7 +230,7 @@ export class GenerationService {
         usage = usageSchema.parse(response.usage);
       state = "rejected";
       try {
-        draft = validateDraft(response.json, sources);
+        draft = this.contract.validate(response.json, prepared, request, model);
         state = "complete";
       } catch {
         /* Paid invalid output is still spent. */

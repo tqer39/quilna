@@ -1,9 +1,14 @@
 import { createServer } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  textbookRequestSchema,
+  parseTextbookJSON,
+} from "./textbook-contract.mjs";
 import { limits, requestSchema } from "./contracts.mjs";
 
 export function localServer({
   service,
+  textbooks = null,
   port = 5274,
   origin = "http://127.0.0.1:5173",
 }) {
@@ -30,7 +35,14 @@ export function localServer({
       return send(403, { status: "forbidden" });
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
-    if (req.method === "OPTIONS" && req.url === "/proposals") {
+    const textbookPurpose = new Map([
+      ["/textbooks/generate", "book-addition"],
+      ["/textbooks/review", "evidence-check"],
+    ]).get(req.url);
+    if (
+      req.method === "OPTIONS" &&
+      (req.url === "/proposals" || textbookPurpose)
+    ) {
       res.setHeader("Access-Control-Allow-Methods", "POST");
       res.setHeader(
         "Access-Control-Allow-Headers",
@@ -41,7 +53,7 @@ export function localServer({
     }
     if (req.method === "GET" && req.url === "/session")
       return send(200, { status: "unconnected", csrfToken: token });
-    if (req.method !== "POST" || req.url !== "/proposals")
+    if (req.method !== "POST" || (req.url !== "/proposals" && !textbookPurpose))
       return send(404, { status: "not-found" });
     const supplied = req.headers["x-csrf-token"];
     if (
@@ -52,24 +64,37 @@ export function localServer({
       return send(403, { status: "forbidden" });
     if (req.headers["content-type"] !== "application/json")
       return send(415, { status: "json-required" });
+    const maximumBody = textbookPurpose ? 196000 : limits.bodyBytes;
     const length = Number(req.headers["content-length"]);
-    if (length > limits.bodyBytes) return send(413, { status: "body-limit" });
+    if (length > maximumBody) return send(413, { status: "body-limit" });
     try {
       const chunks = [];
       let size = 0;
       for await (const chunk of req) {
         size += chunk.length;
-        if (size > limits.bodyBytes) {
+        if (size > maximumBody) {
           send(413, { status: "body-limit" });
           return;
         }
         chunks.push(chunk);
       }
-      const parsed = requestSchema.safeParse(
-        JSON.parse(Buffer.concat(chunks).toString("utf8")),
+      const parsed = (
+        textbookPurpose ? textbookRequestSchema : requestSchema
+      ).safeParse(
+        textbookPurpose
+          ? parseTextbookJSON(
+              new TextDecoder("utf-8", { fatal: true }).decode(
+                Buffer.concat(chunks),
+              ),
+            )
+          : JSON.parse(Buffer.concat(chunks).toString("utf8")),
       );
       if (!parsed.success) return send(400, { status: "invalid-request" });
-      const result = await service.propose(parsed.data);
+      if (textbookPurpose && parsed.data.purpose !== textbookPurpose)
+        return send(400, { status: "invalid-request" });
+      const selectedService = textbookPurpose ? textbooks : service;
+      if (!selectedService) return send(503, { status: "unconnected" });
+      const result = await selectedService.propose(parsed.data);
       return send(result.status === "unconnected" ? 503 : 200, result);
     } catch {
       return send(503, { status: "held" });

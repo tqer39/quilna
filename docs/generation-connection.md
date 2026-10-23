@@ -141,6 +141,33 @@ The transport factory uses only an explicitly passed secret for the Authorizatio
 Normal startup does not register the factory; GenerationService also rejects prepared transports.
 Server code, key names, and ledgers are excluded from the frontend bundle.
 
+## Native whole-textbook local contract
+
+Issue #7 adds `/textbooks/generate` and `/textbooks/review` to the loopback-only server started by `npm run server:off`.
+Normal startup still returns `unconnected`; live transports, secrets and model approvals are not installed.
+These routes use the existing exact Host/Origin checks, random session CSRF token, JSON-only input and body limits.
+They are local development boundaries, not native login or a remotely deployed product API. The authenticated Workers routes still handle the existing CAA contract only.
+
+The request envelope contains `requestId`, `purpose`, `requestData` (base64 of the exact Swift JSON), and `requestDigest` (SHA-256 of those bytes).
+Generation uses `book-addition`; review uses `evidence-check` and also requires `generationRequestId`, `candidateData` and `draftDigest`.
+An optional `modelId` selects only an existing approved registry entry. The URL and purpose must match.
+UUID stage IDs are normalized for replay protection; snapshot UUIDs and dates retain their exact bytes, with Foundation reference-date seconds.
+The HTTP envelope is capped at 196,000 bytes; decoded request/draft/review limits are 48,000/96,000/120,000 bytes, matching Core.
+Strict schemas reject privacy extras, malformed UTF-8, duplicate JSON keys (including escaped spellings), invalid source links, missing prerequisites, duplicate choices, answer keys outside the provided choices and quotes outside the selected excerpts.
+These are structural checks; they do not prove factual grounding or a unique semantic answer.
+
+The server accepts a review only for the exact completed candidate in its own ledger, bound to the same request.
+Provider output cannot supply invocation identity. The host allocates a new invocation UUID for each successful stage and retains the exact response bytes in its ledger result envelope.
+Every section must have all six Core review criteria with a positive verdict and a reason.
+CAA additions and whole-textbook stages share the existing monthly budget, reservation-before-dispatch, unknown-outcome hold, and no-retry/no-fallback rules.
+An adapter must explicitly declare `textbook-v1`; the CAA provider adapters cannot be silently reused.
+Known usage is charged even when validation rejects the response. Late completion after timeout does not replace an unknown result.
+Existing CAA ledger records remain valid; older software can reject the added result variants, and no ledger reset/downgrade is provided.
+
+Tests inject synthetic adapters and operate the actual local HTTP server. A shared fixture preserves Swift-produced request/draft/review bytes and digests, checked by both runtimes.
+The native app HTTP client, product authentication/Workers wiring, whole-book live-provider adapters and content-quality evaluation remain pending.
+No live generation or spending is enabled by these changes.
+
 ## Minimum owner setup and draft approval wording
 
 OpenAI / Anthropic have been selected. Next, the owner checks billing projects/workspaces and model availability for each API.
