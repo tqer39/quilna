@@ -112,6 +112,29 @@ func TestPreparedProfilesFreezeCurrentLintAndIOSControls(t *testing.T) {
 	}
 }
 
+func TestIOSOnlyProfileRefusesChangedSwiftPackageBeforeDispatch(t *testing.T) {
+	e, input, task, tools := productFixture(t)
+	output := filepath.Join(filepath.Dir(input), "ios-only.json")
+	if _, err := PrepareProductTask(input, output, ProductOptions{Profiles: []string{"ios-simulator"}, ToolDirectories: []string{tools}, CheckTimeoutSeconds: 5}); err != nil {
+		t.Fatal(err)
+	}
+	manifest := filepath.Join(task.Workspace, "apple/Package.swift")
+	original, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := strings.Replace(string(original), "swiftLanguageModes: [.v6]", "swiftLanguageModes: [.v5]", 1)
+	if changed == string(original) {
+		t.Fatal("fixture no longer declares Swift 6")
+	}
+	if err := os.WriteFile(manifest, []byte(changed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.New(output); err == nil || err.Error() != "protected-file-modified" {
+		t.Fatalf("changed iOS Swift package reached dispatch eligibility: %v", err)
+	}
+}
+
 func TestPreparedLintMissingToolsStopBeforeChecks(t *testing.T) {
 	for _, tool := range []string{"mise", "actionlint", "shellcheck"} {
 		t.Run(tool, func(t *testing.T) {

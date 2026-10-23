@@ -180,7 +180,8 @@ Node／npm／miseと、設定済みバージョンのactionlint・shellcheckを�
 不足するツールは前提条件の失敗として報告します。
 
 選択したrunner、検証を制御するpackage／projectの設定、適用するskillの入口、追加の`-file`回帰テストを固定します。
-`lint`ではmiseとESLint・Markdown・日本語文章・スペルの設定も固定します。`ios-simulator`はcallbackを登録する`apple/iOS/Info.plist`も対象です。
+`lint`ではmiseとESLint・Markdown・日本語文章・スペルの設定も固定します。
+`ios-simulator`は単独で選択した場合も、callbackを登録する`apple/iOS/Info.plist`と、ローカルSwiftパッケージの`apple/Package.swift`を固定します。
 検証範囲は既存の[ハーネス手順](../.agents/skills/harness-development/SKILL.md)と
 [Apple検証手順](../.agents/skills/apple-native-validation/SKILL.md)に従って選びます。
 [`scripts/product-check.sh`](../scripts/product-check.sh)は同じプロセスグループで既存チェックを直接呼び、ハーネスを入れ子にしません。

@@ -183,7 +183,8 @@ Missing tools are reported as prerequisite failures.
 
 The task freezes the selected runners, controlling package/project metadata, applicable skill entrypoints,
 and any additional `-file` reproducers. The lint profile also freezes mise, ESLint, Markdown, Japanese and spelling configuration.
-The iOS profile includes the callback registration in `apple/iOS/Info.plist`. Read the existing [harness](../.agents/skills/harness-development/SKILL.md)
+The iOS profile includes the callback registration in `apple/iOS/Info.plist` and the local Swift package's `apple/Package.swift`, even when selected alone.
+Read the existing [harness](../.agents/skills/harness-development/SKILL.md)
 and [Apple validation](../.agents/skills/apple-native-validation/SKILL.md) procedures for scope selection.
 [`scripts/product-check.sh`](../scripts/product-check.sh) invokes existing repository checks directly in the same process group;
 it does not start a nested harness. CI and local Apple tasks share [`check-native.sh`](../apple/scripts/check-native.sh).

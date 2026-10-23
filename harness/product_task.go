@@ -65,7 +65,7 @@ func PrepareProductTask(input, output string, options ProductOptions) (Task, err
 			addControls("apple/scripts/build-macos-app.sh", "apple/Package.swift", ".agents/skills/apple-native-validation/SKILL.md")
 			artifacts = []string{".local-state/product-build/macos/TsumikiText.app"}
 		case "ios-simulator":
-			addControls("apple/scripts/check-native.sh", "apple/TsumikiText.xcodeproj/project.pbxproj", "apple/iOS/Info.plist", ".agents/skills/apple-native-validation/SKILL.md")
+			addControls("apple/scripts/check-native.sh", "apple/Package.swift", "apple/TsumikiText.xcodeproj/project.pbxproj", "apple/iOS/Info.plist", ".agents/skills/apple-native-validation/SKILL.md")
 			artifacts = []string{".local-state/product-build/ios/Build/Products/Debug-iphonesimulator/TsumikiText.app"}
 		default:
 			return task, errors.New("product-profile-unknown")
