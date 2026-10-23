@@ -26,7 +26,7 @@ final class TextbookGenerationModel: ObservableObject {
     @Published private(set) var articles: [FeedArticle] = []
     @Published private(set) var sources: [GenerationSource] = []
     @Published var learningGoal = ""
-    let isConnected: Bool
+    @Published private(set) var isConnected: Bool
     let destination: URL?
     private let dataDirectory: URL?
     private let generator: any TextbookDraftGenerating
@@ -36,6 +36,7 @@ final class TextbookGenerationModel: ObservableObject {
     private var operation: Task<Void, Never>?
     private var pendingRecord: GeneratedTextbookRecord?
     private var bookID = UUID()
+    private var discardAfterCancellation = false
 
     init(dataDirectory: URL? = nil, store: (any GeneratedTextbookStoring)? = nil,
          sourceStore: (any FeedLibraryStoring)? = nil,
@@ -108,7 +109,7 @@ final class TextbookGenerationModel: ObservableObject {
 
     func start() {
         guard !isRunning, [.preview, .failed, .cancelled].contains(phase), let request else { return }
-        guard isConnected else {
+        guard isConnected || pendingRecord != nil else {
             phase = .failed; message = GenerationError.notConfigured.localizedDescription; return
         }
         isRunning = true
@@ -118,7 +119,10 @@ final class TextbookGenerationModel: ObservableObject {
         // Keep the running handle until even a cancellation-ignoring provider
         // returns. Neither retry nor a different preview can overlap this call.
         operation = Task { [self] in
-            defer { isRunning = false; operation = nil }
+            defer {
+                isRunning = false; operation = nil
+                if discardAfterCancellation { discardAfterCancellation = false; edit() }
+            }
             do {
                 if store == nil {
                     let url = try Self.directory(dataDirectory).appendingPathComponent("textbooks.sqlite")
@@ -156,6 +160,14 @@ final class TextbookGenerationModel: ObservableObject {
         guard canCancel else { return }
         phase = .cancelling
         operation?.cancel()
+    }
+    func setConnectionAvailable(_ available: Bool) { isConnected = available }
+    func authenticationWillChange() -> Bool {
+        guard phase != .saving else { return false }
+        isConnected = false
+        if isRunning { discardAfterCancellation = true; cancel() }
+        else if pendingRecord == nil && phase != .completed { edit() }
+        return true
     }
 
     // Closing the presentation must not depend on a transport honoring cancellation.

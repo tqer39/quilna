@@ -39,14 +39,26 @@ struct TextbookWorkspaceView: View {
     @StateObject private var model: TextbookWorkspaceModel
     @StateObject private var generation: TextbookGenerationModel
     @State private var showsComposer = false
+    @State private var showsAccount = false
+    @StateObject private var account: NativeAccountModel
+    private let usesAuthentication: Bool
+    @Environment(\.scenePhase) private var scenePhase
 
-    init(dataDirectory: URL?, localGeneration: LocalTextbookGenerationClient? = nil) {
+    init(dataDirectory: URL?, localGeneration: LocalTextbookGenerationClient? = nil,
+         authentication: NativeAuthenticationClient? = nil, loginBrowser: (any NativeLoginBrowser)? = nil) {
         self.dataDirectory = dataDirectory
         _model = StateObject(wrappedValue: TextbookWorkspaceModel(dataDirectory: dataDirectory))
-        if let localGeneration {
-            _generation = StateObject(wrappedValue: TextbookGenerationModel(dataDirectory: dataDirectory,
-                generator: localGeneration, reviewer: localGeneration, isConnected: true, destination: localGeneration.baseURL))
-        } else { _generation = StateObject(wrappedValue: TextbookGenerationModel(dataDirectory: dataDirectory)) }
+        let remote = authentication.map { RemoteTextbookGenerationClient(authentication: $0) }
+        let generation: TextbookGenerationModel
+        if let remote {
+            generation = TextbookGenerationModel(dataDirectory: dataDirectory, generator: remote, reviewer: remote, destination: remote.baseURL)
+        } else if let localGeneration {
+            generation = TextbookGenerationModel(dataDirectory: dataDirectory, generator: localGeneration, reviewer: localGeneration, isConnected: true, destination: localGeneration.baseURL)
+        } else { generation = TextbookGenerationModel(dataDirectory: dataDirectory) }
+        _generation = StateObject(wrappedValue: generation)
+        _account = StateObject(wrappedValue: NativeAccountModel(client: authentication, remote: remote, browser: loginBrowser ?? SystemNativeLoginBrowser(),
+            willChange: { generation.authenticationWillChange() }, didChange: { generation.setConnectionAvailable($0) }))
+        usesAuthentication = authentication != nil
     }
 
     var body: some View {
@@ -64,6 +76,8 @@ struct TextbookWorkspaceView: View {
                 .accessibilityIdentifier("choose-textbook")
                 .disabled(model.isLoading)
                 Spacer()
+                Button { showsAccount = true } label: { Label("アカウント", systemImage: "person.crop.circle") }
+                    .accessibilityIdentifier("native-account")
                 Button("教材を作る") { showsComposer = true }
                     .accessibilityIdentifier("create-textbook")
             }.padding(10)
@@ -76,24 +90,40 @@ struct TextbookWorkspaceView: View {
             TextbookReaderView(dataDirectory: dataDirectory, generated: model.selected)
                 .id(model.selectionIdentity)
         }
-        .task { await model.load(reset: true) }
+        .task { account.restore(); await model.load(reset: true) }
+        .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await account.refresh() } } }
+        .onChange(of: generation.phase) { _, phase in if phase == .failed || phase == .completed { Task { await account.refresh() } } }
         .sheet(isPresented: $showsComposer) {
-            TextbookGenerationView(model: generation) { record in
+            TextbookGenerationView(model: generation, beforeStart: {
+                if !usesAuthentication { return true }
+                return await account.prepareForGeneration()
+            }) { record in
                 model.selected = record
                 showsComposer = false
                 Task { await model.load(reset: true) }
             }
         }
+        .sheet(isPresented: $showsAccount) { NativeAccountView(model: account) }
     }
 }
 
 struct TextbookGenerationView: View {
     @ObservedObject var model: TextbookGenerationModel
     var openBook: (GeneratedTextbookRecord) -> Void
+    private let beforeStart: (() async -> Bool)?
     @Environment(\.dismiss) private var dismiss
     @State private var articleFilter = ""
     @State private var selectedArticle: FeedArticle?
     @State private var excerpt = ""
+    init(model: TextbookGenerationModel, beforeStart: (() async -> Bool)? = nil, openBook: @escaping (GeneratedTextbookRecord) -> Void) {
+        self.model = model; self.beforeStart = beforeStart; self.openBook = openBook
+    }
+    private func start() {
+        Task {
+            if model.retryIsSaveOnly { model.start(); return }
+            if await beforeStart?() ?? true { model.start() }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -115,12 +145,12 @@ struct TextbookGenerationView: View {
                             .accessibilityIdentifier("read-generated-textbook")
                         Button("別の依頼を作る") { model.edit() }
                     } else if model.request != nil {
-                        if !model.isConnected {
+                        if !model.isConnected && !model.retryIsSaveOnly {
                             Text("生成サービスは未接続です。送信先・モデル・費用・データ保持条件の設定後に利用できます。現在は外部送信していません。")
                                 .accessibilityIdentifier("generation-disconnected")
                         }
-                        Button(model.canRetry ? (model.retryIsSaveOnly ? "保存だけ再試行" : "この依頼を再試行") : "この内容で教材を生成") { model.start() }
-                            .buttonStyle(.borderedProminent).disabled(!model.isConnected)
+                        Button(model.canRetry ? (model.retryIsSaveOnly ? "保存だけ再試行" : "この依頼を再試行") : "この内容で教材を生成") { start() }
+                            .buttonStyle(.borderedProminent).disabled(!model.isConnected && !model.retryIsSaveOnly)
                             .accessibilityIdentifier("start-generation")
                         Button("依頼を編集（生成候補は破棄）") { model.edit() }
                     }
@@ -198,7 +228,7 @@ struct TextbookGenerationView: View {
 
     private func preview(_ request: PreparedGenerationRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let destination = model.destination { Text("送信先: この端末のローカルサーバー（" + destination.absoluteString + "）").font(.footnote) }
+            if let destination = model.destination { Text("送信先: " + destination.absoluteString).font(.footnote) }
             Text("学習目標: " + request.value.learningGoal).font(.headline)
             ForEach(request.value.sources) { source in
                 VStack(alignment: .leading, spacing: 6) {

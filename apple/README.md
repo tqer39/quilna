@@ -48,10 +48,15 @@ It accepts only `http://127.0.0.1:<port>`, refuses all redirects, disables cooki
 Request and review-stage identities survive retries; request/draft hashes and the server's original generator identity must match before a result can be saved.
 No automatic POST retry occurs. Budget holds, uncertain outcomes, rejected output and expired sessions remain visible failures.
 Cancellation stops the device's wait and discards late responses; it does not guarantee that server execution or its cost reservation is cancelled.
-Normal app entry points do not inject this client. Authenticated whole-book Workers routes are prepared; native login presentation, callback registration, remote generation integration and live content evaluation remain pending.
-`NativeAuthenticationClient` now prepares PKCE/state-bound browser handoff, exchanges a one-use code for an origin-bound native session and stores it in device-only Keychain with no plaintext fallback.
-Its scoped requests, logout and cancellation/storage races have regression coverage, but signed-device Keychain and system-browser operation remain unverified.
-Normal startup does not install it. See the [native handoff contract and limits](../docs/better-auth.md#native-session-handoff-local-implementation).
+Normal app entry points do not inject either generation client. The account sheet is visible but sign-in remains disabled until a host explicitly supplies `NativeAuthenticationClient` with an approved HTTPS origin.
+That injection connects system-browser sign-in, session expiry/logout and `RemoteTextbookGenerationClient` to the same generation/review/save workflow; macOS bundles and the iOS project register the fixed callback scheme.
+The remote client pins the displayed device session, drops cached CSRF/candidate identities on session changes and refuses to dispatch an old request or review an old candidate under a new login.
+Account changes cancel active generation/review and clear its preview after completion. Saving must finish first; an already reviewed save-only retry remains available offline.
+`NativeAuthenticationClient` exchanges a PKCE/state-bound one-use code and stores the origin-bound native session in device-only Keychain, without a plaintext fallback.
+Synthetic sign-in → authenticated generation/review → immutable save → reading → answer storage was operated on macOS and iOS Simulator, with read-only database verification.
+System-session cancellation was operated on macOS; iOS Simulator also displayed the actual system browser against a reserved invalid domain and returned to sign-in after dismissal. No live Google grant or model call occurred.
+The ad-hoc-signed Mac diagnostic failed secure session storage and showed the error without adopting the session. Developer ID/device signing, Keychain save/restore/logout, approved service configuration and live content evaluation remain pending.
+See the [native handoff contract and limits](../docs/better-auth.md#native-session-handoff-local-implementation).
 Publisher publication and update timestamps are retained separately from parsing through storage, search and frozen textbook sources.
 An Atom update date is not substituted for a missing or invalid publication date. The source preview and citation details display both fields when supplied, and mark unknown publication dates explicitly.
 Feed-library schema v2 adds exact publisher-date columns while retaining the old timestamp used for list ordering.

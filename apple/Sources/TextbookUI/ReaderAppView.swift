@@ -4,10 +4,14 @@ import TextbookCore
 public struct ReaderAppView: View {
     private let dataDirectory: URL?
     private let localGeneration: LocalTextbookGenerationClient?
+    private let authentication: NativeAuthenticationClient?
+    private let loginBrowser: (any NativeLoginBrowser)?
 
-    public init(dataDirectory: URL? = nil, localGeneration: LocalTextbookGenerationClient? = nil) {
+    public init(dataDirectory: URL? = nil, localGeneration: LocalTextbookGenerationClient? = nil,
+                authentication: NativeAuthenticationClient? = nil, loginBrowser: (any NativeLoginBrowser)? = nil) {
         self.dataDirectory = dataDirectory
         self.localGeneration = localGeneration
+        self.authentication = authentication; self.loginBrowser = loginBrowser
     }
 
     public var body: some View {
@@ -15,7 +19,7 @@ public struct ReaderAppView: View {
             FeedReaderView(dataDirectory: dataDirectory)
                 .tabItem { Label("情報収集", systemImage: "newspaper") }
                 .accessibilityIdentifier("information-tab")
-            TextbookWorkspaceView(dataDirectory: dataDirectory, localGeneration: localGeneration)
+            TextbookWorkspaceView(dataDirectory: dataDirectory, localGeneration: localGeneration, authentication: authentication, loginBrowser: loginBrowser)
                 .tabItem { Label("教科書", systemImage: "book.closed") }
                 .accessibilityIdentifier("textbook-tab")
         }

@@ -85,9 +85,9 @@ Chromium82件・インストール済みChrome82件も成功しました。320px
 
 既存と同じGoogle Web client・固定のHTTPS Google callback・確認済みの本人ポリシー・1時間の親セッションを使います。
 GoogleトークンやブラウザーのセッションCookieをアプリへ渡しません。Better Authのone-time-token／bearerプラグインや追加のscope、別のプロバイダーclientは導入しません。
-[RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html)に従い、ネイティブ画面では外部の認証セッションと、操作ごとのstate・S256 PKCE verifierを使う方針です。
+[RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html)に従い、ネイティブ画面では外部の認証セッションと、操作ごとのstate・S256 PKCE verifierを使います。
 固定のアプリcallbackは`work.tqer39.tsumikitext:/auth/callback`で、依頼が指定する戻り先は受け付けません。
-サーバーとCoreクライアントは実装済みです。ASWebAuthenticationSessionの表示・callback登録・設定画面・遠隔の教材生成への接続は残っています。
+ホストからの明示的な注入に対応するサーバー・Coreクライアント・アカウント画面・ASWebAuthenticationSessionの表示・認証付き教材クライアントを実装しました。両OSのバンドル設定に固定callbackのschemeを登録します。通常起動ではサービス接続を組み込みません。
 
 `GET /api/native/authorize?challenge=...&state=...`で、nonceで保護した日本語のログイン画面を表示します。
 ボタンは既存のCSRFで保護したGoogleログイン開始へ対応情報を送り、D1のOAuth試行に保持します。
@@ -112,11 +112,20 @@ CookieとBearer資格情報の混在も拒否します。教材の変更操作�
 中止やアカウントの変更後に届く結果は破棄します。交換・安全な保存・ログアウトの実行中は、その終了まで次の試行を受け付けません。中止後に遅れて保存が完了しても削除します。
 保存失敗や中止後の遅延完了で発行済みトークンがあれば、一度だけ失効を要求します。通信や保存に失敗した場合、後処理・遠隔ログアウトは未確認のまま残ることがあり、サーバーの有効期限が上限です。
 ローカルのログアウトは利用可能なメモリ状態を直ちに消し、安全な削除や遠隔での失効に失敗したら、両方が成功したと扱わず報告します。
-通常のReaderAppView起動には、このクライアントや動作するネイティブログイン画面を組み込みません。
+`ReaderAppView(authentication:)`は、実際の表示ウィンドウを使ってアカウント画面とシステムブラウザーをつなぎます。既定ではブラウザーの既存ログイン情報を共有しません。
+OSの完了応答は別スレッドから届くことがあります。Sendableなcallbackで状態変更をMainActorへ渡します。アプリからの中止は、後続のブラウザー応答を待たずに継続を1回だけ完了させ、古い応答が新しい試行を完了させることを防ぎます。
+ログイン画面を閉じると試行を中止します。注入したブラウザーが中止を無視する場合は戻るまで実行中とし、遅れて届くcallbackをコードと交換しません。
+`RemoteTextbookGenerationClient`は送信前に端末セッションのメタデータを固定します。各段階の前後で再確認し、そのセッションのCSRFトークンを使います。ループバックと同じ正確なバイト列の照合を維持します。
+ログイン変更時はCSRFと候補のキャッシュを破棄し、実行中の生成・検証を中止します。固定した依頼を新しいログインへ自動で移しません。検証済み教材を端末へ保存するだけの再試行にセッションは不要です。
+通常起動では未設定のアカウント画面だけを表示し、ログインは無効です。サービスOriginや資格情報は明示的な設定が必要です。
 
 オフラインのworkerd・D1テストで、PKCEとstateの不一致・同時交換・再利用・期限切れ・ハッシュ保存・再起動・権限とCSRFの分離・親と端末の失効を確認します。
 Swiftの回帰テストはcallbackの照合・復元時のOrigin確認・期限切れを扱います。中止を無視する成功・失敗や、保存・ログアウトの競合・失敗も確認します。
-ブラウザーテストはGoogleとAPIへの依頼をすべて差し替え、デスクトップ・モバイルでnonce保護の画面を実操作します。実Googleの許可取得や、ネイティブのシステムブラウザーでの操作ではありません。
+ブラウザーテストはGoogleとAPIへの依頼をすべて差し替え、デスクトップ・モバイルでnonce保護の画面を実操作します。実Googleの許可取得ではありません。
+2026-10-23/24のネイティブ検証では、専用のmacOS・iOS Simulatorホストで合成ログイン・HTTP応答と使い捨てのメモリセッションを使い、生成・検証・保存・読書と版に対応する回答保存まで確認しました。
+macOSで実システム認証の中止を操作しました。iOSでは予約済み無効ドメインに対するブラウザーの表示と、利用者が閉じた後の復帰も確認しました。Mac操作で見つかったSwift 6の別スレッドcallbackによるクラッシュを修正し、別スレッド応答と中止後の遅延応答の回帰テストを追加しました。
+ad-hoc署名のMacホストはData Protection Keychainへの保存に失敗し、セッションを有効にせずエラーを表示しました。配布用署名・実機でのKeychain保存、再起動後の復元、ログアウトはIssue #9の受入検証として残ります。
+実Googleの許可取得、プロバイダー送信、クラウドのDB移行、デプロイは行っていません。
 2026-10-23確認の資料：[D1の不可分なバッチ](https://developers.cloudflare.com/d1/worker-api/d1-database/)、[AppleのWeb認証セッション](https://developer.apple.com/documentation/authenticationservices/authenticating-a-user-through-a-web-service)、[Keychainのアクセス制限](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)。
 
 ## 実環境へ進む最小手順

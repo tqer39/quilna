@@ -23,6 +23,10 @@ cat > "$task_bundle_path/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLName</key><string>work.tqer39.tsumikitext.native-auth</string>
+<key>CFBundleURLSchemes</key><array><string>work.tqer39.tsumikitext</string></array>
+</dict></array>
 </dict></plist>
 PLIST
 printf '%s\n' "$task_bundle_path"

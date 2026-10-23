@@ -98,6 +98,7 @@ public actor KeychainNativeSessionStorage: NativeSessionStorage {
 
 public struct NativeSessionMetadata: Equatable, Sendable {
     public let accountID: String
+    public let sessionID: UUID
     public let expiresAt: Date
 }
 
@@ -115,7 +116,7 @@ public actor NativeAuthenticationClient {
     private var locallySignedOut = false
     public var metadata: NativeSessionMetadata? {
         guard let session, session.expiresAt > now().timeIntervalSince1970 * 1000 else { return nil }
-        return NativeSessionMetadata(accountID: session.accountID, expiresAt: Date(timeIntervalSince1970: session.expiresAt / 1000))
+        return NativeSessionMetadata(accountID: session.accountID, sessionID: session.id, expiresAt: Date(timeIntervalSince1970: session.expiresAt / 1000))
     }
     public init(origin: URL, transport: any TextbookHTTPTransport = URLSessionTextbookTransport(),
                 storage: any NativeSessionStorage = KeychainNativeSessionStorage(), now: @escaping @Sendable () -> Date = Date.init) throws {
@@ -155,6 +156,10 @@ public actor NativeAuthenticationClient {
         guard attemptID != nil || !pending.isEmpty else { return }
         revision &+= 1; attemptID = nil
     }
+    public func cancelSignIn(_ attempt: NativeLoginAttempt) {
+        guard attemptID == attempt.id else { return }
+        revision &+= 1; attemptID = nil
+    }
     public func completeSignIn(_ attempt: NativeLoginAttempt, callback: URL) async throws {
         guard pending.isEmpty, attemptID == attempt.id else { throw NativeAuthenticationError.superseded }
         let epoch = revision, operation = UUID(); pending.insert(operation)
@@ -181,12 +186,13 @@ public actor NativeAuthenticationClient {
             throw changed ? NativeAuthenticationError.superseded : error
         }
     }
-    public func authorizedData(path: String, method: String, body: Data? = nil, csrf: String? = nil) async throws -> (Data, HTTPURLResponse) {
+    public func authorizedData(path: String, method: String, body: Data? = nil, csrf: String? = nil, expectedSessionID: UUID? = nil) async throws -> (Data, HTTPURLResponse) {
         let read = ["api/session", "api/budget"].contains(path) && method == "GET" && body == nil
         let write = ["api/textbooks/generate", "api/textbooks/review"].contains(path) && method == "POST" && body != nil &&
             csrf.flatMap({ Data(base64Encoded: $0) })?.count == 32
         guard read || write else { throw NativeAuthenticationError.invalidResponse }
         guard let value = session else { throw NativeAuthenticationError.expired }
+        guard expectedSessionID == nil || value.id == expectedSessionID else { throw NativeAuthenticationError.superseded }
         try validate(value); let epoch = revision
         do {
             try Task.checkCancellation()

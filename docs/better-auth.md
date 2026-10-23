@@ -86,9 +86,9 @@ Production CPU, Google acceptance, cookie delivery, and charges remain unverifie
 
 The native handoff reuses the same Google Web client, fixed HTTPS Google callback, verified owner policy and one-hour parent session.
 It does not expose a Google token or browser session cookie to the app, install Better Auth's one-time-token/bearer plugins, add scopes or register another provider client.
-Following [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html), the intended native UI uses an external authentication session with a per-attempt state and S256 PKCE verifier.
+Following [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html), the native UI uses an external authentication session with a per-attempt state and S256 PKCE verifier.
 The fixed app callback is `work.tqer39.tsumikitext:/auth/callback`; request-selected redirect destinations are not accepted.
-The server and Core client are implemented; ASWebAuthenticationSession presentation, callback registration, settings/UI and remote generation integration remain pending.
+The server, Core client, account sheet, ASWebAuthenticationSession presentation and authenticated whole-book client are implemented for explicit host injection. Both native bundle configurations register the fixed callback scheme; normal startup does not install a service connection.
 
 `GET /api/native/authorize?challenge=...&state=...` displays a nonce-protected Japanese login page.
 Its button sends the binding with the existing CSRF-protected Google sign-in start; the D1 OAuth attempt retains it.
@@ -113,11 +113,20 @@ There is no preference/file fallback. Tests inject disposable in-memory storage;
 Cancellation/account changes discard late responses. In-flight exchange/storage/logout operations must finish before a new attempt; a cancelled late secure write is removed rather than restored.
 An issued token is revoked once if storage fails or a cancelled exchange completes late. Cleanup/remote logout may remain unconfirmed during network/storage failure; the server expiry remains the upper bound.
 Local logout immediately removes usable in-memory state and reports failed secure deletion or remote revocation instead of claiming both succeeded.
-Normal ReaderAppView startup does not install this client or display a working native sign-in flow.
+`ReaderAppView(authentication:)` connects the account sheet to the system browser, using the actual presenting window and an ephemeral session by default.
+The OS completion may arrive on a background queue; a Sendable callback moves state changes to MainActor. Programmatic cancellation settles its continuation once, without depending on a later browser callback; stale callbacks cannot finish a newer attempt.
+Closing a login sheet cancels the attempt. An injected browser that ignores cancellation remains busy until it returns, and its late callback is never exchanged.
+`RemoteTextbookGenerationClient` pins the device-session metadata before sending, rechecks it around each stage, uses that session's CSRF token and preserves the same exact-byte validation as the loopback client.
+Changing login clears cached CSRF/candidates and cancels active generation/review. Frozen requests cannot silently migrate to a new login; an already reviewed local save-only retry needs no session.
+Normal startup only shows the unconfigured account sheet, with sign-in disabled; no service origin or credential is silently enabled.
 
 Offline workerd/D1 tests cover PKCE/state mismatch, concurrent/replayed/expired exchange, hashed storage, restart, scope/CSRF isolation and parent/device revocation.
 Swift regressions cover callback binding, restore/origin binding, expired access, cancellation-ignoring success/error, secure-write/logout races and storage/remote-logout failure.
-Browser tests operate the actual nonce-protected page with fully intercepted Google/API requests on desktop/mobile; they are not a live Google grant or native system-browser run.
+Browser tests operate the actual nonce-protected page with fully intercepted Google/API requests on desktop/mobile; they are not a live Google grant.
+Native validation on 2026-10-23/24 used dedicated macOS/iOS Simulator hosts with synthetic login/HTTP responses and disposable memory sessions, completing generation/review/save/reading and version-linked answer storage.
+The actual system session was cancelled on macOS; iOS also displayed its browser against a reserved invalid domain and recovered after user dismissal. A Swift 6 background-callback crash found in the Mac run was fixed and covered by a background-callback/late-cancellation regression.
+The ad-hoc-signed Mac host failed Data Protection Keychain storage, displayed the failure and did not adopt a session. Signed distribution/device Keychain save, restart restore and logout remain acceptance work in Issue #9.
+No real Google grant, provider call, cloud migration or deployment occurred.
 Source references checked 2026-10-23: [D1 atomic batches](https://developers.cloudflare.com/d1/worker-api/d1-database/), [Apple web authentication sessions](https://developer.apple.com/documentation/authenticationservices/authenticating-a-user-through-a-web-service), and [Keychain accessibility](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly).
 
 ## Minimum steps toward a live environment

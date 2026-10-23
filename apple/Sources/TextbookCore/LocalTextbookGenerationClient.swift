@@ -44,11 +44,15 @@ public struct URLSessionTextbookTransport: TextbookHTTPTransport {
 
 /// Explicitly injected development client. Normal application startup uses the
 /// disconnected implementation. This is not native production authentication.
-public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDraftReviewing {
+actor TextbookGenerationHTTPClient: TextbookDraftGenerating, TextbookDraftReviewing {
     public nonisolated let baseURL: URL
     public static let maximumResponseBytes = 192_000
     private let transport: any TextbookHTTPTransport
     private var csrfToken: String?
+    private var csrfSessionID: UUID?
+    private let authentication: NativeAuthenticationClient?
+    private var sessionContext: NativeSessionMetadata?
+    private var candidates: [UUID: UUID] = [:]
     private static let origin = "http://127.0.0.1:5173"
 
     public init(baseURL: URL, transport: any TextbookHTTPTransport = URLSessionTextbookTransport()) throws {
@@ -57,24 +61,46 @@ public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDra
               (1...65_535).contains(port), parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil, ["", "/"].contains(parts.percentEncodedPath),
               let canonical = URL(string: "http://127.0.0.1:\(port)") else { throw LocalTextbookHTTPError.invalidEndpoint }
-        self.baseURL = canonical; self.transport = transport
+        self.baseURL = canonical; self.transport = transport; authentication = nil
     }
 
+    init(authentication: NativeAuthenticationClient) {
+        self.authentication = authentication; baseURL = authentication.origin
+        transport = URLSessionTextbookTransport()
+    }
+    func setSession(_ metadata: NativeSessionMetadata?) {
+        if sessionContext != metadata { csrfToken = nil; csrfSessionID = nil; candidates.removeAll() }
+        sessionContext = metadata
+    }
+    private func lease() async throws -> NativeSessionMetadata? {
+        guard let authentication else { return nil }
+        guard let context = sessionContext, await authentication.metadata == context else { throw NativeAuthenticationError.expired }
+        return context
+    }
     public func generate(_ request: PreparedGenerationRequest) async throws -> GenerationCandidate {
+        let context = try await lease()
         let envelope = try await post(WireRequest(requestId: request.value.id, purpose: "book-addition",
-            requestData: request.data, requestDigest: request.digest), path: "textbooks/generate")
+            requestData: request.data, requestDigest: request.digest), path: "textbooks/generate", context: context)
         guard envelope.kind == "textbook-draft", envelope.requestDigest == request.digest,
               envelope.generatorInvocation == nil else { throw LocalTextbookHTTPError.invalidResponse }
         let draft = try PreparedTextbookDraft(data: envelope.data, for: request)
         guard draft.digest == envelope.draftDigest else { throw LocalTextbookHTTPError.invalidResponse }
-        return GenerationCandidate(draft: draft, invocation: try envelope.invocation.validated())
+        guard try await lease() == context else { throw NativeAuthenticationError.superseded }
+        let candidate = GenerationCandidate(draft: draft, invocation: try envelope.invocation.validated())
+        if let context {
+            if candidates.count >= 32 { candidates.removeAll() }
+            candidates[candidate.invocation.id] = context.sessionID
+        }
+        return candidate
     }
 
     public func review(_ candidate: GenerationCandidate, for request: PreparedGenerationRequest) async throws -> GenerationReviewResponse {
         guard candidate.draft.requestDigest == request.digest else { throw GenerationError.reviewMismatch }
+        let context = try await lease()
+        if let context, candidates[candidate.invocation.id] != context.sessionID { throw NativeAuthenticationError.expired }
         let envelope = try await post(WireRequest(requestId: Self.reviewID(request, candidate), purpose: "evidence-check",
             requestData: request.data, requestDigest: request.digest, generationRequestId: request.value.id,
-            candidateData: candidate.draft.data, draftDigest: candidate.draft.digest), path: "textbooks/review")
+            candidateData: candidate.draft.data, draftDigest: candidate.draft.digest), path: "textbooks/review", context: context)
         guard envelope.kind == "textbook-review", envelope.requestDigest == request.digest,
               envelope.draftDigest == candidate.draft.digest,
               try envelope.generatorInvocation?.validated() == candidate.invocation else {
@@ -82,23 +108,27 @@ public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDra
         }
         let result = GenerationReviewResponse(data: envelope.data, invocation: try envelope.invocation.validated())
         _ = try ReviewedTextbookDraft(request: request, candidate: candidate, response: result)
+        guard try await lease() == context else { throw NativeAuthenticationError.superseded }
         return result
     }
 
-    private func token() async throws -> String {
-        if let csrfToken { return csrfToken }
-        let (data, response) = try await send(path: "session", method: "GET")
+    private func token(context: NativeSessionMetadata?) async throws -> String {
+        guard try await lease() == context else { throw NativeAuthenticationError.superseded }
+        if let csrfToken, csrfSessionID == context?.sessionID { return csrfToken }
+        let (data, response) = try await send(path: "session", method: "GET", context: context)
         guard response.statusCode == 200, let session = try? JSONDecoder().decode(Session.self, from: data),
-              GenerationValidation.digest(session.csrfToken) else { throw LocalTextbookHTTPError.invalidResponse }
+              (authentication == nil ? GenerationValidation.digest(session.csrfToken) : Data(base64Encoded: session.csrfToken)?.count == 32) else { throw LocalTextbookHTTPError.invalidResponse }
+        guard try await lease() == context else { throw NativeAuthenticationError.superseded }
+        csrfSessionID = context?.sessionID
         csrfToken = session.csrfToken
         return session.csrfToken
     }
 
-    private func post(_ value: WireRequest, path: String) async throws -> Envelope {
-        let token = try await token()
+    private func post(_ value: WireRequest, path: String, context: NativeSessionMetadata?) async throws -> Envelope {
+        let token = try await token(context: context)
         let body = try JSONEncoder().encode(value)
         guard body.count <= 196_000 else { throw GenerationError.invalidRequest }
-        let (data, response) = try await send(path: path, method: "POST", body: body, token: token)
+        let (data, response) = try await send(path: path, method: "POST", body: body, token: token, context: context)
         if response.statusCode == 403 {
             csrfToken = nil
             throw LocalTextbookHTTPError.sessionExpired
@@ -108,7 +138,7 @@ public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDra
         case "complete":
             guard response.statusCode == 200, let draft = decoded.draft else { throw LocalTextbookHTTPError.invalidResponse }
             return draft
-        case "unconnected", "model-unapproved": throw GenerationError.notConfigured
+        case "unconnected", "model-unapproved", "credentials-unconfigured", "auth-unconfigured": throw GenerationError.notConfigured
         case "reserved", "unknown", "held": throw LocalTextbookHTTPError.pendingResult
         case "busy": throw LocalTextbookHTTPError.busy
         case "rejected": throw LocalTextbookHTTPError.rejected
@@ -119,8 +149,12 @@ public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDra
         }
     }
 
-    private func send(path: String, method: String, body: Data? = nil, token: String? = nil) async throws -> (Data, HTTPURLResponse) {
+    private func send(path: String, method: String, body: Data? = nil, token: String? = nil, context: NativeSessionMetadata? = nil) async throws -> (Data, HTTPURLResponse) {
         try Task.checkCancellation()
+        if let authentication {
+            guard let context, try await lease() == context else { throw NativeAuthenticationError.superseded }
+            return try await authentication.authorizedData(path: "api/" + path, method: method, body: body, csrf: token, expectedSessionID: context.sessionID)
+        }
         let url = baseURL.appendingPathComponent(path)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.httpMethod = method; request.httpBody = body
@@ -180,4 +214,28 @@ public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDra
         let model: String
         func validated() throws -> GenerationInvocation { try GenerationInvocation(id: id, provider: provider, model: model) }
     }
+}
+
+/// Explicit local development connection; normal startup stays disconnected.
+public actor LocalTextbookGenerationClient: TextbookDraftGenerating, TextbookDraftReviewing {
+    public nonisolated let baseURL: URL
+    public static let maximumResponseBytes = 192_000
+    private let engine: TextbookGenerationHTTPClient
+    public init(baseURL: URL, transport: any TextbookHTTPTransport = URLSessionTextbookTransport()) throws {
+        let engine = try TextbookGenerationHTTPClient(baseURL: baseURL, transport: transport)
+        self.engine = engine; self.baseURL = engine.baseURL
+    }
+    public func generate(_ request: PreparedGenerationRequest) async throws -> GenerationCandidate { try await engine.generate(request) }
+    public func review(_ candidate: GenerationCandidate, for request: PreparedGenerationRequest) async throws -> GenerationReviewResponse { try await engine.review(candidate, for: request) }
+}
+
+/// A UI-reviewed session must be pinned before sending. Changing accounts drops
+/// cached CSRF/candidate identities; a stale window cannot send using a new user.
+public actor RemoteTextbookGenerationClient: TextbookDraftGenerating, TextbookDraftReviewing {
+    public nonisolated let baseURL: URL
+    private let engine: TextbookGenerationHTTPClient
+    public init(authentication: NativeAuthenticationClient) { baseURL = authentication.origin; engine = TextbookGenerationHTTPClient(authentication: authentication) }
+    public func setSession(_ metadata: NativeSessionMetadata?) async { await engine.setSession(metadata) }
+    public func generate(_ request: PreparedGenerationRequest) async throws -> GenerationCandidate { try await engine.generate(request) }
+    public func review(_ candidate: GenerationCandidate, for request: PreparedGenerationRequest) async throws -> GenerationReviewResponse { try await engine.review(candidate, for: request) }
 }

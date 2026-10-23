@@ -218,3 +218,70 @@ final class LocalTextbookGenerationClientTests: XCTestCase {
         }
     }
 }
+
+private actor RemoteAuthStorage: NativeSessionStorage {
+    var value: Data?
+    func load(origin: String) -> Data? { value }
+    func save(_ data: Data, origin: String) { value = data }
+    func remove(origin: String) { value = nil }
+}
+@MainActor
+final class RemoteTextbookGenerationClientTests: XCTestCase {
+    private func login(_ auth: NativeAuthenticationClient) async throws {
+        let attempt = try await auth.beginSignIn()
+        let state = URLComponents(url: attempt.authorizationURL, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+        try await auth.completeSignIn(attempt, callback: URL(string: "work.tqer39.tsumikitext:/auth/callback?state=\(state)&code=\(String(repeating: "c", count: 43))")!)
+    }
+    private nonisolated static func exchange(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        try jsonReply(request, ["token": String(repeating: "t", count: 43), "id": UUID().uuidString,
+            "accountID": String(repeating: "a", count: 64), "expiresAt": Date().addingTimeInterval(3500).timeIntervalSince1970 * 1000])
+    }
+    func testAuthenticatedBothStagesPreserveBytesAndDoNotReuseSessionAcrossRelogin() async throws {
+        let f = try HTTPFixture.load()
+        let transport = RecordingTextbookTransport { request, _ in
+            let path = request.url!.path
+            if path == "/api/native/exchange" { return try Self.exchange(request) }
+            if path == "/api/native/logout" { return try jsonReply(request, [:]) }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer " + String(repeating: "t", count: 43))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            if path == "/api/session" { return try sessionReply(request, token: Data(repeating: 1, count: 32).base64EncodedString()) }
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: String])
+            XCTAssertEqual(body["requestData"], f.requestData.base64EncodedString())
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Origin"), "https://app.test")
+            return try jsonReply(request, ["status": "complete", "draft": f.envelope(review: path.hasSuffix("review"))])
+        }
+        let auth = try NativeAuthenticationClient(origin: URL(string: "https://app.test")!, transport: transport, storage: RemoteAuthStorage())
+        let remote = RemoteTextbookGenerationClient(authentication: auth)
+        try await login(auth); await remote.setSession(await auth.metadata)
+        let candidate = try await remote.generate(f.request)
+        let reviewed = try await remote.review(candidate, for: f.request)
+        XCTAssertEqual(reviewed.data, f.reviewData)
+        try await auth.signOut(); try await login(auth)
+        let before = await transport.requests.count
+        do { _ = try await remote.generate(f.request); XCTFail("stale window must not dispatch") }
+        catch { XCTAssertEqual(error as? NativeAuthenticationError, .expired) }
+        let after = await transport.requests.count
+        XCTAssertEqual(after, before)
+        await remote.setSession(await auth.metadata)
+        do { _ = try await remote.review(candidate, for: f.request); XCTFail("old candidate must be explicitly replayed first") }
+        catch { XCTAssertEqual(error as? NativeAuthenticationError, .expired) }
+    }
+    func testChangingSessionWhileCSRFIsPendingCannotSendTheOldSourceUnderTheNewLogin() async throws {
+        let gate = HTTPGate()
+        let transport = RecordingTextbookTransport { request, _ in
+            if request.url!.path == "/api/native/exchange" { return try Self.exchange(request) }
+            if request.url!.path == "/api/session" { await gate.pause(); return try sessionReply(request, token: Data(repeating: 1, count: 32).base64EncodedString()) }
+            return try jsonReply(request, [:])
+        }
+        let auth = try NativeAuthenticationClient(origin: URL(string: "https://app.test")!, transport: transport, storage: RemoteAuthStorage())
+        let remote = RemoteTextbookGenerationClient(authentication: auth)
+        try await login(auth); await remote.setSession(await auth.metadata)
+        let f = try HTTPFixture.load(), pending = Task { try await remote.generate(f.request) }
+        await gate.waitForArrival()
+        try await auth.signOut(); try await login(auth); await remote.setSession(await auth.metadata)
+        await gate.release()
+        do { _ = try await pending.value; XCTFail("must discard old lease") } catch {}
+        let paths = await transport.requests.map { $0.url!.path }
+        XCTAssertFalse(paths.contains("/api/textbooks/generate"))
+    }
+}

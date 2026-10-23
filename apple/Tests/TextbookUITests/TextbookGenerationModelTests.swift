@@ -217,6 +217,9 @@ final class TextbookGenerationModelTests: XCTestCase {
         XCTAssertEqual(model.phase, .failed)
         XCTAssertTrue(model.retryIsSaveOnly)
         XCTAssertNil(model.result)
+        XCTAssertTrue(model.authenticationWillChange())
+        XCTAssertFalse(model.isConnected)
+        XCTAssertTrue(model.retryIsSaveOnly)
         model.start()
         await model.waitForOperation()
         let generated = await generator.calls, reviewed = await reviewer.calls, submissions = await store.submissions
@@ -225,6 +228,33 @@ final class TextbookGenerationModelTests: XCTestCase {
         XCTAssertEqual(submissions.count, 2)
         XCTAssertEqual(submissions[0].data, submissions[1].data)
         XCTAssertEqual(model.phase, .completed)
+    }
+
+    func testAccountChangeDiscardsOldPreviewAndLateResultButCannotInterruptSaving() async throws {
+        let gate = GenerationGate(), generator = FixtureGenerator(gate: gate)
+        let reviewer = FixtureReviewer(), store = FixtureBookStore()
+        let model = TextbookGenerationModel(store: store, generator: generator, reviewer: reviewer, isConnected: true)
+        try model.prepare(GenerationFixture.request()); model.start()
+        await gate.waitForArrival()
+        XCTAssertTrue(model.authenticationWillChange())
+        XCTAssertFalse(model.isConnected)
+        XCTAssertEqual(model.phase, .cancelling)
+        XCTAssertTrue(model.requestClose())
+        await gate.release(); await model.waitForOperation()
+        XCTAssertEqual(model.phase, .editing)
+        XCTAssertNil(model.request)
+        let saved = await store.saved, reviewed = await reviewer.calls
+        XCTAssertTrue(saved.isEmpty); XCTAssertEqual(reviewed, 0)
+
+        let savingGate = GenerationGate(), savingStore = FixtureBookStore(gate: savingGate)
+        let saving = TextbookGenerationModel(store: savingStore, generator: generator, reviewer: reviewer, isConnected: true)
+        try saving.prepare(GenerationFixture.request()); saving.start()
+        await savingGate.waitForArrival()
+        XCTAssertFalse(saving.authenticationWillChange())
+        XCTAssertTrue(saving.isConnected)
+        XCTAssertEqual(saving.phase, .saving)
+        await savingGate.release(); await saving.waitForOperation()
+        XCTAssertEqual(saving.phase, .completed)
     }
 
     func testRejectedReviewNeverPersistsAndDefaultConnectionNeverCallsProvider() async throws {
