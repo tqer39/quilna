@@ -25,6 +25,21 @@ Correct/incorrect feedback describes the answer to each question. It does not cl
 AI textbook generation and synchronization between devices are not connected.
 The app does not execute arbitrary HTML / JavaScript or model-generated code.
 
+### Generation foundation (not connected to the app UI)
+
+The Core now has bounded source snapshots, a whole-textbook draft/review contract, and an immutable SQLite textbook store.
+A request holds at most three selected original excerpts (6,000 UTF-8 bytes each), publication/capture dates, source fingerprints and links to the exact saved translations; translation bodies and answer history are not included.
+Drafts retain ordered prerequisites, objectives, explanations, worked examples and citations for questions and every choice explanation.
+Structural validation rejects missing prerequisites, quotes outside the selected excerpts and duplicate choices after whitespace normalization.
+A separate review must cover grounding, prerequisites, examples, question ambiguity, answer support and distractor explanations for every section, bound to the exact request/draft bytes.
+Different invocation IDs represent separate executions, not proof of correctness or different providers; fixture acceptance is not a model-quality evaluation.
+
+The store appends immutable textbook versions with their source/draft/review bytes, refuses conflicting or skipped versions and supports retrying identical writes.
+Question identity remains textbook ID + version + question ID, so a new answer key cannot reinterpret old answer history.
+The default generation service reports that it is disconnected. Source-selection UI, progress/cancellation/retry, catalog navigation, dedicated backend integration and live content evaluation remain unconnected.
+Separately preserving publisher update timestamps is still required; the current source value retains the existing feed publication date plus content fingerprint and capture date.
+No live provider sending, billing, or native generation UI validation has been performed.
+
 ## Information collection and translation
 
 Open “フィードを管理” (Manage feeds) to add URLs, inspect feed status, retry, or unsubscribe.

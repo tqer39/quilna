@@ -1,29 +1,42 @@
 import Foundation
 
-public struct LearningOption: Identifiable, Sendable, Equatable {
+public struct LearningOption: Identifiable, Sendable, Equatable, Codable {
     public let id: String
     public let text: String
     public let explanation: String
+
+    public init(id: String, text: String, explanation: String) {
+        self.id = id; self.text = text; self.explanation = explanation
+    }
 }
 
-public struct LearningQuestion: Identifiable, Sendable, Equatable {
+public struct LearningQuestion: Identifiable, Sendable, Equatable, Codable {
     public let id: String
     public let prompt: String
     public let options: [LearningOption]
     public let correctOptionID: String
 
+    public init(id: String, prompt: String, options: [LearningOption], correctOptionID: String) {
+        self.id = id; self.prompt = prompt; self.options = options; self.correctOptionID = correctOptionID
+    }
+
     public func option(_ id: String) -> LearningOption? { options.first { $0.id == id } }
 }
 
-public struct LearningSection: Identifiable, Sendable, Equatable {
+public struct LearningSection: Identifiable, Sendable, Equatable, Codable {
     public let id: String
     public let title: String
     public let objective: String
     public let paragraphs: [String]
     public let question: LearningQuestion
+
+    public init(id: String, title: String, objective: String, paragraphs: [String], question: LearningQuestion) {
+        self.id = id; self.title = title; self.objective = objective
+        self.paragraphs = paragraphs; self.question = question
+    }
 }
 
-public struct Textbook: Sendable, Equatable {
+public struct Textbook: Sendable, Equatable, Codable {
     public let id: String
     public let version: Int
     public let title: String
