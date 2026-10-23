@@ -1,5 +1,8 @@
 [tools]
+node = "26.8.2"
 go = "1.27.1"
+actionlint = "1.7.12"
+shellcheck = "0.11.0"
 
 [tasks.lint]
 run = "npm run lint"
@@ -19,3 +22,14 @@ run = "swift build --package-path apple --scratch-path .local-state/swift-build 
 [tasks."apple:benchmark"]
 description = "10万記事のDB読取が全測定で100ms未満か検証"
 run = "sh apple/scripts/benchmark-db.sh"
+
+[tasks."lint:actions"]
+description = "Check GitHub Actions and embedded shell scripts"
+run = "actionlint -shellcheck shellcheck"
+
+[tasks."lint:shell"]
+description = "Check maintained shell scripts"
+run = "shellcheck scripts/*.sh apple/scripts/*.sh"
+
+[tasks."lint:all"]
+depends = ["lint", "lint:actions", "lint:shell"]

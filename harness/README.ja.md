@@ -86,7 +86,7 @@ Git管理領域へファイルを書きません。
 }
 ```
 
-`implement`と`repair`は任意です。修正巡数が1以上なら`repair`が必要です。
+`implement`と`repair`は任意です。修正巡数を1以上に設定する場合は`repair`を指定します。
 未知フィールド、重複JSONキー、上限外の数値、末尾の別JSONは拒否します。
 実行時の仕様は正規化JSONのSHA-256で固定し、元ファイルと毎回照合します。
 版付きコードハッシュはGitのtrackedとnonignored untrackedのパスとモードを対象とします。通常ファイルの本体には固定長SHA-256ダイジェストを使い、任意のバイナリ内容がファイルレコード境界と混同されないようにします。
@@ -162,7 +162,7 @@ binaryはnativeなCodex実行ファイルを指定します。NodeをPATHに要�
 検証コマンドはモデルに担当させず、固定したローカル`checks`を実行します。
 homeは利用者が指定するCODEX_HOMEです。既存のChatGPTログインを公式CLI経由で利用できます。
 ハーネス自身が認証ファイルを読み取ったり、資格情報をログへ保存したりする処理はありません。
-ハーネスはログイン、契約、APIキーの探索、入金を行いません。
+ハーネスはログインや契約、入金をしません。APIキーも探しません。
 `account/read`がChatGPT認証を返さない場合は停止し、APIキー認証へfallbackしません。
 この版の実接続は個人Proの`pro`／`prolite`を対象とし、その他の契約は安全側に停止します。
 ChatGPT認証の存在だけで、指定モデルの利用権限や残量があるとは判定しません。
@@ -217,7 +217,7 @@ GOCACHE=/private/tmp/adaptive-harness-gocache GOTMPDIR=/private/tmp \
 offline check/review/repairと、fake app-serverプロセスを使った実adapter経路を回帰試験します。
 停止・再開、二重起動、コード／仕様／ログ改変、孫プロセス、パイプ、出力上限、
 不正review、修正上限、モデル結果不明、回復時のhash・時間上限を対象にします。
-2026-10-22、Pro認証の`gpt-5.6-terra`で実装・独立レビュー・修正を実行しました。
+2026-10-22、Pro認証の`gpt-5.6-terra`で実装・独立レビュー・修正しました。
 5つの別thread、修正1巡、固定Unicode境界試験の不合格→合格を確認しました。
 結果と失敗時の制約は[実接続の検証記録](../docs/codex-live-validation.ja.md)へ記録しています。
 一般的なreview精度、長時間無人運転、利用枠の予約は未検証・未対応です。

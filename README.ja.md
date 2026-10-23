@@ -29,7 +29,7 @@ Google設定欄は実APIへ接続済みですが、未設定時は停止し、�
 
 ## ローカル起動
 
-Node.js 22.12 以上（または 24/26 系）と npm を使用します。
+Node.js 22.18以降とnpmを使います。検証済みの開発・CI用バージョンはmiseとGitHub Actionsで26.8.2に固定しています。
 macOS / Windows / Linux で共通の手順です。
 
 ```bash
@@ -39,8 +39,8 @@ npm run dev
 
 ブラウザで <http://127.0.0.1:5173> を開きます。
 外部 DNS、クラウド、AI API、実アカウントには接続しません。
-Nで次、Pで前のブロックへ移動できます。大文字も可。入力欄・用語dialogでは発火しません。
-「N：次へ / P：前へ」のチェックで単文字shortcutを無効化できます。設定保存失敗時は同タブのみ有効です。
+Nで次のブロック、Pで前のブロックに移動できます。大文字も使えます。入力欄や用語ダイアログでは反応しません。
+`N：次へ / P：前へ`のチェックで単文字shortcutを無効化できます。設定保存失敗時は同タブのみ有効です。
 履歴はこのブラウザの localStorage に保存します。
 別ポート・別ブラウザの履歴とは共有されず、ブラウザデータを削除すると消えます。
 
@@ -79,7 +79,18 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-`mise run lint` も同じ lint を実行し、文書の言語ペアとローカルのMarkdownリンクも検査します。
+`mise run lint` はnpmと同じ項目を検査します。Oxlintと残りのESLintルール、Markdownの構造、textlintによる日本語、cspellによる英語文書のスペルを確認します。
+技術用語は`cspell.json`で管理します。日本語ルールでは長い技術説明、UIラベル、箇条書きの文体を許容します。
+`mise install actionlint shellcheck`で固定版をインストールし、`mise run lint:all`でActionsとシェルの検査も実行できます。
+CIのtoolingジョブも同じタスクを使い、ワークフロー内のシェルも検査します。
+グローバルnpmへの導入は不要で、プロジェクトのnpm・mise設定を使います。シェル検査にはPOSIXシェルが必要です。Windowsでの実行は未検証です。
+
+`.gitignore`はgitignore.ioのテンプレートにプロジェクト固有の除外を保持しています。`.editorconfig`はEditorConfig標準に従います。gitignore.ioの提供対象はignoreテンプレートです。
+Renovateは[tqer39/renovate-config](https://github.com/tqer39/renovate-config)を継承し、このリポジトリではレビューまで自動マージを無効にします。
+Actionsはコミットの完全なダイジェストに固定し、リポジトリ権限は読取のみ、checkoutの資格情報は保持しません。CIのnpmインストールはライフサイクルスクリプトを無効にします。
+Actionlintは式とシェル構文を検査します。これらの検査だけで、依存すべての信頼性を保証できません。
+Oxfmtは広範な整形移行を避けるため見送ります。Tiltも、現在のVite・Workers起動タスクには複数サービスの統合管理が不要なため見送ります。
+開発ツールのglob処理に残る未修正の警告は[Issue #17](https://github.com/tqer39/adaptive-textbook/issues/17)で追跡します。
 初回の依存・Chromium ダウンロードのみネットワークが必要です。
 スクリーンショットは `test-results/` に保存します。
 Mac Studio 上の Chromium で desktop / mobile viewport を検証します。

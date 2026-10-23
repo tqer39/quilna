@@ -21,7 +21,7 @@
 
 本番entryではGoogle署名/issuer/audience/nonce/exp/verified emailと単一allowlistを検証します。
 ブラウザ指定userIdやtest用header/env flagで本人を選べません。実設定の欠落は停止します。
-stateはcookieとD1の原子的claim/epochで一回限りにし、cancel/logout後の遅いcallbackを拒否します。
+stateはcookieとD1の原子的claim/epochで1回限りにし、cancel/logout後の遅いcallbackを拒否します。
 HTTPS Secure/HttpOnly/SameSite cookie、正確なOrigin、CSRF、本文上限を検証します。
 private Devは全assetをWorker認証後に渡し、no-store/CSPで教材を配信します。
 Googleトークンは保存hookで除去しますが、Better Auth session tokenはD1内に保持します。

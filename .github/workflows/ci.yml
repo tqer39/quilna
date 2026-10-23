@@ -9,6 +9,21 @@ concurrency:
   group: prototype-checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  tooling:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+        with:
+          version: 2026.10.18
+          install_args: actionlint shellcheck
+          cache: false
+      - run: mise run lint:actions
+      - run: mise run lint:shell
+
   workflow-result:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -18,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 24
+          node-version: 26.8.2
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run lint

@@ -218,7 +218,7 @@ term ID と教材 ID/version/block ID で説明の文脈を指定し、独自 RR
 静的な説明のみで、開いたことを理解済みや回答として記録しません。AI 呼び出しはありません。
 
 既存の問題は scenario と選択肢に応じて、親子合算・兄弟への伝播・子孫の探索・別 CA への許可を区別します。
-「この選択では…を確認しましょう」と示し、誤答一つで能力や思考を断定しません。
+「この選択では…を確認しましょう」と示し、誤答1つで能力や思考を断定しません。
 正答でも理由と図を確認できます。図は同じ evaluate の探索・採用集合・判定を使い、採用箇所を強調します。
 図示するのは照会した名前だけで、採用後の親や兄弟を追加探索する図ではありません。
 
@@ -371,7 +371,7 @@ recalls / recallReports。旧履歴では空に補完し、不正な保存デー
 最終検証：mise run lint・typecheck・単体21件・buildが成功しました。
 Chromium58件・インストール済みChrome58件が成功。各ブラウザは2 worker、独立した出力先で実行しました。
 任意想起・skip・自己申告の分離、旧版回答保持、手動差分・新版の再読込、保存失敗と再試行を確認しました。
-二つのタブの同時反映は1版のみ。別タブで取消後の古い画面からの反映も拒否します。
+2つのタブの同時反映は1版のみ。別タブで取消後の古い画面からの反映も拒否します。
 固定図・問題の追加、公式出典と鮮度の保留、320px/390px/1440px、外部送信がないことも検証しました。
 再開復習・手動差分・スマホ質問欄のスクリーンショットを取得し、表示を確認しました。
 tmux adaptive-textbook-caa と 127.0.0.1:5173 の HTTP 200 を確認しました。
@@ -451,7 +451,7 @@ Chromium72件・インストール済みChrome72件が成功。320px/390px/1440p
 
 本番entryは認証未設定で503停止。テストprincipalは別entryだけにあり、本番設定やheaderで有効化できません。
 Google署名/issuer/audience/期限/nonceの検証部品と型付きAPI clientは準備済みですが、
-ログイン開始/callback/session発行/logoutとUI接続は残ります。Google登録だけでは実入力は有効になりません。
+ログイン開始/callback/session発行/logoutとUI接続が残っています。Google登録だけでは実入力を有効にできません。
 画面は模擬操作のまま、実キー欄は無効です。実キー・実API・OAuth登録・秘密設定・クラウド作成は未実施です。
 [API契約と実環境への準備](workers-byok.ja.md)に具体的な手順と未完了部分を記録しました。
 
@@ -466,7 +466,7 @@ Windows/Linux実機、電源断、backup/PITR、実認証、実課金・運用�
 ## Googleログイン・session・logoutのローカル接続
 
 ログイン開始、Google code交換と署名検証、callback、期限付きsession、中断、logoutをコードで接続しました。
-state/nonce/PKCE S256をブラウザ別DOの10分flowへ結び付け、callbackは送信前に一回限りでclaimします。
+state/nonce/PKCE S256をブラウザ別DOの10分flowへ結び付け、callbackは送信前に1回限りでclaimします。
 opaque sessionはhashのみ保存し、cookieはSecure/HttpOnly/SameSite=Lax/__Host-です。
 同ブラウザの再ログインは旧sessionを失効し、中断/logout後の遅いcallbackはsessionを作れません。
 固定1時間の期限とalarm清掃、操作CSRF、callbackの重複/不正state拒否を含みます。

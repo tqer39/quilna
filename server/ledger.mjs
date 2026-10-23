@@ -19,6 +19,8 @@ export class FileLedger {
       try {
         ledger = ledgerSchema.parse(JSON.parse(await readFile(file, "utf8")));
       } catch (error) {
+        // Keep parsed ledger contents and private filesystem details out of errors.
+        // eslint-disable-next-line preserve-caught-error
         if (error.code !== "ENOENT") throw Error("ledger-invalid");
         ledger = { schema: 1, records: [] };
       }

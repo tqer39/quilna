@@ -117,7 +117,7 @@ GET /sessionで一時CSRF tokenを渡し、POST /proposalsはtoken・JSON・body
 外部出典のfetch/SSRF経路はなく、サーバーが保持する指定公式URLのsnapshotだけを参照する契約です。
 出典は30日以内・未来でない確認時刻を必要とし、生成の引用がsnapshot本文に存在することを確認します。
 引用一致は内容の意味的正しさの証明ではありません。出典取得と現行schemaへの反映接続は未実装です。
-返せるJSONは説明・二つの固定図・四つの既存CAA scenarioに限り、JS/MDX/任意図コードは拒否します。
+返せるJSONは説明・2つの固定図・4つの既存CAA scenarioに限り、JS/MDX/任意図コードは拒否します。
 読書UIは接続していないため生成ボタンや生成済みstub結果を表示せず、本人の手動反映経路を維持します。
 
 HTTPの本文byte上限は資源保護で、token数の保証には使いません。

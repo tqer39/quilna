@@ -7,7 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "lint": "npm run docs:check && eslint src server workers scripts tests && markdownlint-cli2 \"*.md\" \"docs/**/*.md\" \"apple/*.md\" \"harness/*.md\" \".agents/skills/**/SKILL.md\"",
+    "lint": "npm run docs:check && npm run lint:code && markdownlint-cli2 \"*.md\" \"docs/**/*.md\" \"apple/*.md\" \"harness/*.md\" \".agents/skills/**/SKILL.md\" && npm run lint:ja && npm run lint:spell",
     "docs:check": "node scripts/check-docs.mjs",
     "test": "vitest run && node --test tests/server/*.test.mjs",
     "server:off": "node server/start.mjs",
@@ -15,7 +15,10 @@
     "workers:dev": "npm run workers:local",
     "workers:build": "node scripts/build-worker.mjs",
     "test:workers": "node --test tests/workers/*.test.mjs",
-    "workers:local": "npm run build && node scripts/workers-local.mjs"
+    "workers:local": "npm run build && node scripts/workers-local.mjs",
+    "lint:code": "oxlint --deny-warnings src server workers scripts tests && eslint src server workers scripts tests",
+    "lint:ja": "textlint \"*.ja.md\" \"docs/**/*.ja.md\" \"apple/*.ja.md\" \"harness/*.ja.md\"",
+    "lint:spell": "cspell --no-progress --no-must-find-files"
   },
   "dependencies": {
     "better-auth": "1.7.7",
@@ -23,13 +26,18 @@
     "zod": "^4.1.0"
   },
   "devDependencies": {
-    "@eslint/js": "^9.0.0",
+    "@eslint/js": "10.0.1",
     "@playwright/test": "^1.55.0",
+    "cspell": "10.4.0",
     "esbuild": "^0.28.2",
-    "eslint": "^9.0.0",
-    "markdownlint-cli2": "^0.23.3",
+    "eslint": "10.13.0",
+    "eslint-plugin-oxlint": "1.89.0",
+    "markdownlint-cli2": "0.24.0",
     "miniflare": "^5.20261006.1-alpha",
+    "oxlint": "1.89.0",
     "prettier": "^3.9.9",
+    "textlint": "15.8.0",
+    "textlint-rule-preset-ja-technical-writing": "12.0.2",
     "typescript": "^5.9.0",
     "typescript-eslint": "^8.0.0",
     "vite": "^7.1.0",

@@ -36,13 +36,13 @@ Googleの実endpoint受理、実clientのscope同意は未検証です。
 
 D1表はuser/session/account/verification/rateLimitとapp_auth_browser/app_auth_attemptです。
 後者はOAuthの暗号処理を置き換えず、browser cookie・CSRF・試行epoch・10分の期限だけを管理します。
-stateはhashで記録し、callback前に原子的UPDATEで一回だけclaimします。
+stateはhashで記録し、callback前に原子的UPDATEで1回だけclaimします。
 Better Authのstate/verifier/nonceは暗号化cookieへ保存し、D1に平文verifierを残しません。
 OAuth state cookieだけでは再送を防げると扱わず、D1のclaimも必須にします。
 
 sessionはBetter AuthのDB保存、固定1時間、自動延長なし、cookie cache無効です。
 Better Authの標準session.tokenはDBに保存されるため、D1権限・backup・ログ保護は本番運用で確認します。
-アプリのbrowser cookieは__Host-、Better Auth cookieは__Secure-で、
+cookieの接頭辞は、アプリが`__Host-`、Better Authが`__Secure-`です。
 いずれもSecure/HttpOnly/SameSite=Lax/Path=/、cross-domain cookieは使いません。
 D1はsession.appBrowser/appEpoch/appAttemptを持ち、client入力を許可しません。
 中断/logout/再ログインはepochを進めてsessionを削除し、遅着callbackのsession作成・確定を拒否します。
@@ -86,7 +86,7 @@ Chromium82件・インストール済みChrome82件も成功しました。320px
 2. 本人がGoogle Web client/test usersを登録する。redirectはAPP_ORIGIN＋/api/auth/callback/google。
    設定するのはGOOGLE_CLIENT_IDとGOOGLE_CLIENT_SECRET。必要scopeはopenid email。
 3. 本人承認後に認証用D1 AUTH_DBとmigration、AccountVault DO bindingを環境別に準備する。
-   BETTER_AUTH_SECRETとBYOK_ENCRYPTION_KEYRINGを別々に安全に設定し、backup/rotationを確認する。
+   BETTER_AUTH_SECRETとBYOK_ENCRYPTION_KEYRINGをそれぞれ安全に設定し、backup/rotationを確認する。
 4. 本人限定Devで実認証・cookie・中断/logout/失効・保存/復旧を確認してから実キー入力gateをレビューする。
 5. 個人別500円のDB/基盤費とAI費上界・送信条件を確認し、別途承認された小さい実API試験へ進む。
 

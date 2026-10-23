@@ -409,7 +409,7 @@ export async function productionFetch(request, env) {
   const path = new URL(request.url).pathname;
   if (env.PRIVATE_DEV === "true" && !path.startsWith("/api/")) {
     const bridge = productionAuth(env);
-    let principal = null;
+    let principal;
     try {
       principal = bridge ? await bridge.principal(request) : null;
     } catch {

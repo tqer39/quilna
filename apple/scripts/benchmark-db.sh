@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-task_script_directory=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-task_package_directory=$(CDPATH= cd -- "$task_script_directory/.." && pwd)
+task_script_directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+task_package_directory=$(CDPATH='' cd -- "$task_script_directory/.." && pwd)
 task_scratch_path=${TSUMIKI_DB_BENCHMARK_BUILD:-"$task_package_directory/../.local-state/database-benchmark-build"}
 task_cache_path=${TSUMIKI_DB_BENCHMARK_CACHE:-"$task_package_directory/../.local-state/database-benchmark-cache"}
 

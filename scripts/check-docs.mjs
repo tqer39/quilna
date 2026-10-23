@@ -15,6 +15,8 @@ function collect(directory, target = pages, include = (path) => path.endsWith(".
 }
 
 collect("docs");
+// Snapshot the collected pages before appending their Japanese counterparts.
+// oxlint-disable-next-line unicorn/no-useless-spread
 for (const path of [...pages]) {
   if (!path.endsWith(".ja.md")) pages.push(path.replace(/\.md$/, ".ja.md"));
 }

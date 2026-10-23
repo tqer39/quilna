@@ -28,7 +28,7 @@ Use `npm run workers:local` to try Workers hosting with provider communication d
 
 ## Run locally
 
-Use Node.js 22.12 or later, or the 24/26 release lines, with npm.
+Use Node.js 22.18 or later with npm. The tested development/CI version is pinned to 26.8.2 in mise and GitHub Actions.
 The steps are the same on macOS, Windows, and Linux.
 
 ```bash
@@ -78,7 +78,18 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-`mise run lint` runs the same lint checks, including documentation pairs and local Markdown links.
+`mise run lint` runs the same npm checks: Oxlint plus the remaining ESLint rules, Markdown structure, Japanese prose with textlint, and English documentation spelling with cspell.
+Technical terms are reviewed in `cspell.json`; Japanese rule settings preserve long technical sentences, UI labels and flexible list style.
+Install the pinned Actionlint/ShellCheck versions with `mise install actionlint shellcheck`, then use `mise run lint:all` to include workflow and shell checks.
+The CI tooling job uses the same tasks; embedded workflow shell is also checked.
+The tools use project-local npm/mise configuration rather than global npm installations. Shell checks require a POSIX shell; Windows execution has not been verified.
+
+The `.gitignore` baseline comes from gitignore.io with project-specific exclusions preserved; `.editorconfig` follows the EditorConfig standard (gitignore.io supplies ignore templates).
+Renovate extends [tqer39/renovate-config](https://github.com/tqer39/renovate-config), with automatic merging disabled here pending review.
+Actions use full commit digests, read-only repository permissions and credential-free checkout; npm CI installation disables lifecycle scripts.
+Actionlint validates workflow expressions and shell syntax; these checks do not prove all dependencies trustworthy.
+Oxfmt is deferred to avoid a broad formatting migration. Tilt is deferred because the current local Vite/Workers tasks do not require multi-service orchestration.
+The remaining unpatched development-tool glob advisory is tracked in [Issue #17](https://github.com/tqer39/adaptive-textbook/issues/17).
 Only the initial dependency and Chromium downloads require network access.
 Screenshots are saved in `test-results/`.
 Desktop and mobile viewports are tested in Chromium on Mac Studio.

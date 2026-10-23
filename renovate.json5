@@ -1,0 +1,7 @@
+{
+  $schema: "https://docs.renovatebot.com/renovate-schema.json",
+  extends: ["github>tqer39/renovate-config:renovate.json5"],
+  // Keep update review explicit while the integration branches are being consolidated.
+  automerge: false,
+  vulnerabilityAlerts: { automerge: false },
+}
