@@ -1,4 +1,6 @@
 import { loginPage } from "./login-page.mjs";
+import { NativeAuth, nativeBinding, nativeCallback } from "./native-auth.mjs";
+import { nativeLoginPage } from "./native-login-page.mjs";
 import { betterAuth } from "better-auth";
 import { verifyProviderIdToken } from "better-auth/oauth2";
 import { z } from "zod";
@@ -225,6 +227,7 @@ export function createAuthBridge(
     .map((email) => email.toLowerCase());
   const guard = new AuthGuard(env.AUTH_DB),
     auth = betterAuth(authOptions(env, { allowedEmails }));
+  const nativeAuth = new NativeAuth(env.AUTH_DB, allowedEmails);
   const principal = async (request) => {
     const browser = cookieValue(request);
     if (!browser) return null;
@@ -243,6 +246,19 @@ export function createAuthBridge(
       subject: "better-auth:" + session.user.id,
       sessionId: session.session.id,
     };
+  };
+  const apiPrincipal = async (request) => {
+    if (!request.headers.has("Authorization")) return principal(request);
+    if (
+      ![
+        "/api/session",
+        "/api/budget",
+        "/api/textbooks/generate",
+        "/api/textbooks/review",
+      ].includes(new URL(request.url).pathname)
+    )
+      return null;
+    return nativeAuth.principal(request);
   };
   const libraryRequest = (request, path, body) =>
     new Request(env.APP_ORIGIN + "/api/auth" + path, {
@@ -264,6 +280,63 @@ export function createAuthBridge(
       try {
         if (url.origin !== env.APP_ORIGIN)
           return response(403, { status: "forbidden" });
+        if (path.startsWith("/api/native/")) {
+          if (path === "/api/native/authorize" && request.method === "GET") {
+            if (
+              url.href.length > 1024 ||
+              url.searchParams.getAll("challenge").length !== 1 ||
+              url.searchParams.getAll("state").length !== 1 ||
+              [...url.searchParams.keys()].some(
+                (k) => !["challenge", "state"].includes(k),
+              )
+            )
+              return response(400, { status: "invalid-native-request" });
+            const binding = nativeBinding.parse(
+              Object.fromEntries(url.searchParams),
+            );
+            await nativeAuth.ready();
+            return nativeLoginPage(binding);
+          }
+          if (
+            request.method !== "POST" ||
+            url.search ||
+            request.headers.get("Origin") !== env.APP_ORIGIN ||
+            request.headers.has("Cookie")
+          )
+            return response(403, { status: "forbidden" });
+          if (
+            path === "/api/native/exchange" &&
+            !request.headers.has("Authorization")
+          ) {
+            try {
+              return response(
+                200,
+                await nativeAuth.exchange(await readBody(request, 2048)),
+              );
+            } catch (error) {
+              if (
+                ["native-exchange-invalid", "native-session-invalid"].includes(
+                  error.message,
+                )
+              )
+                return response(401, { status: "native-exchange-rejected" });
+              throw error;
+            }
+          }
+          if (path === "/api/native/logout") {
+            if (
+              !z
+                .object({})
+                .strict()
+                .safeParse(await readBody(request, 2048)).success
+            )
+              return response(400, { status: "invalid-body" });
+            if (!(await nativeAuth.principal(request)))
+              return response(401, { status: "unauthenticated" });
+            return response(200, await nativeAuth.logout(request));
+          }
+          return response(404, { status: "not-found" });
+        }
         if (path === "/api/auth/callback/google") {
           if (
             request.method !== "GET" ||
@@ -291,6 +364,14 @@ export function createAuthBridge(
             await env.AUTH_DB.prepare("DELETE FROM session WHERE appAttempt=?")
               .bind(attempt.state)
               .run();
+            if (attempt.nativeState) {
+              const callback = new URL(nativeCallback);
+              callback.searchParams.set("state", attempt.nativeState);
+              callback.searchParams.set("error", "access_denied");
+              const failed = response(303, {});
+              failed.headers.set("Location", callback.href);
+              return failed;
+            }
             return back(url.searchParams.has("error") ? "cancelled" : "failed");
           }
           await env.AUTH_DB.prepare(
@@ -298,16 +379,22 @@ export function createAuthBridge(
           )
             .bind(Date.now() + 3600000, attempt.browser, attempt.epoch)
             .run();
-          return back("success", [
+          const resultCookies = [
             ...result.headers.getSetCookie(),
             browserHeader(browser),
-          ]);
+          ];
+          if (attempt.nativeChallenge) {
+            const completed = response(303, {}, resultCookies);
+            completed.headers.set("Location", await nativeAuth.issue(attempt));
+            return completed;
+          }
+          return back("success", resultCookies);
         }
         if (!path.startsWith("/api/auth/"))
-          return createHandler({ authenticate: principal, credentialsEnabled })(
-            request,
-            env,
-          );
+          return createHandler({
+            authenticate: apiPrincipal,
+            credentialsEnabled,
+          })(request, env);
         const origin = request.headers.get("Origin");
         const read =
           request.method === "GET" &&
@@ -344,13 +431,16 @@ export function createAuthBridge(
         ) {
           const browser = cookieValue(request);
           if (!browser) return response(403, { status: "forbidden" });
+          const startInput = z
+            .object({ native: nativeBinding.optional() })
+            .strict()
+            .safeParse(await readBody(request));
           if (
-            !z
-              .object({})
-              .strict()
-              .safeParse(await readBody(request)).success
+            !startInput.success ||
+            (!path.endsWith("/start") && startInput.data.native)
           )
             return response(400, { status: "invalid-body" });
+          if (startInput.data.native) await nativeAuth.ready();
           const id = await hash(browser),
             c = await guard.advance(
               id,
@@ -374,7 +464,12 @@ export function createAuthBridge(
               !u.searchParams.get("state")
             )
               throw Error();
-            await guard.issued(u.searchParams.get("state"), id, c.epoch);
+            await guard.issued(
+              u.searchParams.get("state"),
+              id,
+              c.epoch,
+              startInput.data.native ?? null,
+            );
             await guard.cleanup();
             return response(
               200,

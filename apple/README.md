@@ -48,7 +48,10 @@ It accepts only `http://127.0.0.1:<port>`, refuses all redirects, disables cooki
 Request and review-stage identities survive retries; request/draft hashes and the server's original generator identity must match before a result can be saved.
 No automatic POST retry occurs. Budget holds, uncertain outcomes, rejected output and expired sessions remain visible failures.
 Cancellation stops the device's wait and discards late responses; it does not guarantee that server execution or its cost reservation is cancelled.
-Normal app entry points do not inject this client. Product authentication/Workers wiring, live whole-book provider adapters and live content evaluation remain pending.
+Normal app entry points do not inject this client. Authenticated whole-book Workers routes are prepared; native login presentation, callback registration, remote generation integration and live content evaluation remain pending.
+`NativeAuthenticationClient` now prepares PKCE/state-bound browser handoff, exchanges a one-use code for an origin-bound native session and stores it in device-only Keychain with no plaintext fallback.
+Its scoped requests, logout and cancellation/storage races have regression coverage, but signed-device Keychain and system-browser operation remain unverified.
+Normal startup does not install it. See the [native handoff contract and limits](../docs/better-auth.md#native-session-handoff-local-implementation).
 Publisher publication and update timestamps are retained separately from parsing through storage, search and frozen textbook sources.
 An Atom update date is not substituted for a missing or invalid publication date. The source preview and citation details display both fields when supplied, and mark unknown publication dates explicitly.
 Feed-library schema v2 adds exact publisher-date columns while retaining the old timestamp used for list ordering.

@@ -66,7 +66,8 @@ BYOK keyringはactive版と各版の32byte base64鍵を持つJSONです。backup
 ## DBと公開前の確認
 
 1. 認証専用D1を準備し、AUTH_DBへbindする。実database_idを対象Workerの設定へ入れる。
-   migrations/auth/0001_better_auth.sql、0002_app_guard.sqlを順番に適用する。
+   migrations/auth/0001_better_auth.sql、0002_app_guard.sql、0003_native_handoff.sqlを順番に適用する。
+   3つ目はネイティブへの引き渡しの経路に必要で、今回のローカル実装ではDevへ適用していない。
 2. ACCOUNTSをSQLite Durable ObjectのAccountVaultへbindし、wrangler.jsoncのv1 migrationを適用する。
    認証はD1、BYOK/個人別予算はDO。旧LoginState DO/AUTH_SESSIONSは不要。
 3. Workers Free/D1/SQLite DOの利用条件・現在の無料枠・超過時の停止/課金設定を確認する。

@@ -71,14 +71,53 @@ workers:localは外部fetch・認証設定を読む処理を無効にしたMinif
 テスト終了時に一時DBを除去し、実Cloudflareアカウントや既存秘密を探索しません。
 
 migrations/auth/0001_better_auth.sqlは固定版からローカル生成、0002_app_guard.sqlはアプリの安全境界です。
+0003_native_handoff.sqlはネイティブへの引き渡しの対応情報と、ハッシュ化したセッション・コードのテーブルを追加します。ネイティブ用の経路を使う前に、0002の後で適用します。
 生成を再現する場合は `node scripts/auth-schema.mjs`（一時Miniflare D1のみ）を使います。
 本番requestはmigrationを自動実行しません。wrangler.jsoncのAUTH_DBは実database_id未設定です。
 旧LoginState DO/AUTH_SESSIONS/AUTH_STATE_KEYRINGは不要になりました。
 
-検証：mise run lint・typecheck・frontend/Workers build、frontend33件・server32件・Workers24件が成功。
+以前の検証記録：mise run lint・typecheck・frontend/Workers build、frontend33件・server32件・Workers24件が成功。
 Chromium82件・インストール済みChrome82件も成功しました。320px/390px/1440pxの既存QAを含みます。
 一時Workers配信で390px/1440pxの実キー無効・auth/session 503を確認し、画像を取得後に停止しました。
 本番CPU・Google受理・Cookie配送・料金は未検証です。
+
+## ネイティブセッションの引き渡し（ローカル実装）
+
+既存と同じGoogle Web client・固定のHTTPS Google callback・確認済みの本人ポリシー・1時間の親セッションを使います。
+GoogleトークンやブラウザーのセッションCookieをアプリへ渡しません。Better Authのone-time-token／bearerプラグインや追加のscope、別のプロバイダーclientは導入しません。
+[RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html)に従い、ネイティブ画面では外部の認証セッションと、操作ごとのstate・S256 PKCE verifierを使う方針です。
+固定のアプリcallbackは`work.tqer39.tsumikitext:/auth/callback`で、依頼が指定する戻り先は受け付けません。
+サーバーとCoreクライアントは実装済みです。ASWebAuthenticationSessionの表示・callback登録・設定画面・遠隔の教材生成への接続は残っています。
+
+`GET /api/native/authorize?challenge=...&state=...`で、nonceで保護した日本語のログイン画面を表示します。
+ボタンは既存のCSRFで保護したGoogleログイン開始へ対応情報を送り、D1のOAuth試行に保持します。
+正しいcallbackの後、サーバーは256ビットの1回限りコードと元のstate、またはエラーとstateだけを付けてアプリへ戻します。
+コードの有効期限は最大2分で、親セッションの期限も超えません。D1にはコードのハッシュとchallengeを保存し、コードやネイティブverifierの平文は保存しません。
+`POST /api/native/exchange`は、正確なサービスOrigin・JSON・CookieとAuthorizationヘッダーなし・2,048バイトの上限で、`{code,verifier,state}`だけを受け付けます。
+verifierとstateの一致が必要です。D1の不可分なバッチで親セッション・ブラウザーのepochを確認しながらコードを1回だけ消費し、同時交換でも最大1つのトークンだけを返します。
+応答はネイティブ用トークン・端末セッションUUID・不透明なアカウントハッシュ・Unixミリ秒の有効期限です。交換を自動で再送しません。
+応答を受け取れなければ、期限まで利用不能なトークンの残る可能性があります。コードの再利用は許可しません。
+
+ネイティブ用トークンはD1でハッシュ化し、最大1時間と親セッションの期限の範囲で有効とします。自動延長はできません。
+依頼ごとに親ユーザー・確認済みで許可されたメール・親の有効期限・ブラウザーのepochを検査します。ブラウザーのログアウト・再ログイン・期限切れで子のアクセスも失効します。
+アカウントの主体は共通で、端末セッションIDは別なので、ブラウザーと端末のCSRFトークンは交換できません。
+Bearerで使えるのはセッション・予算のメタデータと教材全体の生成・検証だけです。BYOKの登録・読取・変更やCAAの教材案APIは呼べません。
+CookieとBearer資格情報の混在も拒否します。教材の変更操作には引き続き端末セッションのCSRFトークンが必要です。
+`POST /api/native/logout`には正確なOrigin・ネイティブBearer・`{}`が必要で、Cookieは受け付けません。その端末トークンを削除し、ブラウザー自身のログインは維持します。
+認証DBの障害時にCookieやメモリだけで認証しません。実キー入力やモデル送信は有効になりません。
+
+`NativeAuthenticationClient`は認証URLを準備し、正確なcallbackとstateを照合します。コードは上限付きでリダイレクトを拒否するHTTPSで交換します。
+公開するのは秘密を含まないメタデータだけです。保存するセッションはサービスOriginに結び付け、Data Protection Keychainで`WhenUnlockedThisDeviceOnly`と同期無効を使います。
+設定ファイルや通常ファイルへの代替保存はありません。テストは使い捨てのメモリ保存を注入し、署名済み端末でのKeychainの動作は未確認です。
+中止やアカウントの変更後に届く結果は破棄します。交換・安全な保存・ログアウトの実行中は、その終了まで次の試行を受け付けません。中止後に遅れて保存が完了しても削除します。
+保存失敗や中止後の遅延完了で発行済みトークンがあれば、一度だけ失効を要求します。通信や保存に失敗した場合、後処理・遠隔ログアウトは未確認のまま残ることがあり、サーバーの有効期限が上限です。
+ローカルのログアウトは利用可能なメモリ状態を直ちに消し、安全な削除や遠隔での失効に失敗したら、両方が成功したと扱わず報告します。
+通常のReaderAppView起動には、このクライアントや動作するネイティブログイン画面を組み込みません。
+
+オフラインのworkerd・D1テストで、PKCEとstateの不一致・同時交換・再利用・期限切れ・ハッシュ保存・再起動・権限とCSRFの分離・親と端末の失効を確認します。
+Swiftの回帰テストはcallbackの照合・復元時のOrigin確認・期限切れを扱います。中止を無視する成功・失敗や、保存・ログアウトの競合・失敗も確認します。
+ブラウザーテストはGoogleとAPIへの依頼をすべて差し替え、デスクトップ・モバイルでnonce保護の画面を実操作します。実Googleの許可取得や、ネイティブのシステムブラウザーでの操作ではありません。
+2026-10-23確認の資料：[D1の不可分なバッチ](https://developers.cloudflare.com/d1/worker-api/d1-database/)、[AppleのWeb認証セッション](https://developer.apple.com/documentation/authenticationservices/authenticating-a-user-through-a-web-service)、[Keychainのアクセス制限](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly)。
 
 ## 実環境へ進む最小手順
 
@@ -97,7 +136,7 @@ Chromium82件・インストール済みChrome82件も成功しました。320px
 
 Mac StudioのMiniflare試験は本番のCPU/遅延/料金保証ではありません。
 Googleの署名検証・state暗号化・D1/DOアクセスのCPUとcold startを、本人限定Devの実metricsで確認する必要があります。
-ローカルbundleは約2.48MB、gzip約421KBです。
+以前の記録ではローカルbundleは約2.48MB、gzip約421KBでした。今回のネイティブ引き渡しを含むbundleの測定値ではありません。
 Workers FreeのCPU上限を満たしたとは扱いません。bundleサイズの確認もCPU試験の代わりにはなりません。
 D1/DOの費用を個人の固定運用費へ含め、適用料金・無料枠・課金の上界を確認します。
 本番のCookie配送、D1障害/backup/PITR、実課金、Windows/Linux実機は未検証です。

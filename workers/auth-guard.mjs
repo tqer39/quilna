@@ -64,8 +64,25 @@ export class AuthGuard {
     ]);
     return c;
   }
-  async issued(state, browser, epoch) {
+  async issued(state, browser, epoch, native = null) {
     const digest = await hash(state);
+    if (native) {
+      await this.db
+        .prepare(
+          "INSERT INTO app_auth_attempt(state,browser,epoch,status,expires,nativeChallenge,nativeState) VALUES(?,?,?,?,?,?,?)",
+        )
+        .bind(
+          digest,
+          browser,
+          epoch,
+          "issued",
+          this.now() + 600000,
+          native.challenge,
+          native.state,
+        )
+        .run();
+      return digest;
+    }
     await this.db
       .prepare(
         "INSERT INTO app_auth_attempt(state,browser,epoch,status,expires) VALUES(?,?,?,?,?)",

@@ -90,7 +90,8 @@ Prepared configuration cannot reserve/decrypt; CAA-only configuration cannot act
 Production installs no generation configuration and retains `credentialsEnabled=false`, including for an authenticated owner; environment/header activation flags are ignored.
 Tests combine real Better Auth code with offline Google responses, disposable keys and synthetic textbook results in actual workerd/SQLite.
 They cover logout denial, cross-owner candidate rejection, restart/replay, large book envelopes, shared budgets and negative/unknown outcomes; they do not prove live model quality or production deployment.
-Native sign-in/session handoff, approved provider/account/cost/retention setup and live activation remain incomplete. The current loopback-only native client cannot connect to these remote authenticated routes.
+The [native handoff server and Core client](better-auth.md#native-session-handoff-local-implementation) are prepared, but native login presentation, callback registration and remote generation integration remain incomplete.
+Approved provider/account/cost/retention setup and live activation also remain pending. The current generation client is still loopback-only.
 
 ## Encryption and persistence
 

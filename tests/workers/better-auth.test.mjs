@@ -20,6 +20,7 @@ async function fixture(
     entry = "tests/workers/better-auth-entry.mjs",
     missing = {},
     migrate = true,
+    nativeMigration = true,
   } = {},
 ) {
   const dir = await mkdtemp(join(tmpdir(), "textbook-better-auth-"));
@@ -142,7 +143,11 @@ async function fixture(
   const db = () => mf.getD1Database("AUTH_DB");
   if (migrate) {
     const d = await db();
-    for (const file of ["0001_better_auth.sql", "0002_app_guard.sql"])
+    for (const file of [
+      "0001_better_auth.sql",
+      "0002_app_guard.sql",
+      ...(nativeMigration ? ["0003_native_handoff.sql"] : []),
+    ])
       await d.exec(
         (await readFile("migrations/auth/" + file, "utf8")).replaceAll(
           "\n",
@@ -189,10 +194,15 @@ async function fixture(
       },
     };
   };
-  const start = async (b) => {
+  const start = async (b, native) => {
     const s = await b.api("/api/auth/status");
     assert.equal(s.status, 200, JSON.stringify(s.value));
-    const r = await b.api("/api/auth/start", "POST", {}, s.value.csrfToken);
+    const r = await b.api(
+      "/api/auth/start",
+      "POST",
+      native ? { native } : {},
+      s.value.csrfToken,
+    );
     assert.equal(r.status, 200, JSON.stringify(r.value));
     const url = new URL(r.value.authorizationUrl);
     flows.set(url.searchParams.get("state"), {
@@ -209,6 +219,27 @@ async function fixture(
     });
   return {
     db,
+    nativeAPI: async (
+      path,
+      { method = "POST", body, token, csrf, headers = {} } = {},
+    ) => {
+      const response = await mf.dispatchFetch(origin + path, {
+        method,
+        headers: {
+          Origin: origin,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+          ...(token ? { Authorization: "Bearer " + token } : {}),
+          ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+          ...headers,
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      return {
+        status: response.status,
+        value: await response.json(),
+        headers: response.headers,
+      };
+    },
     browser,
     start,
     callback,
@@ -787,4 +818,269 @@ test("verified Better Auth sessions authorize whole-book generation/review for t
       ].includes(call.url),
     ),
   );
+});
+
+const nativeBindingFixture = () => {
+  const verifier =
+    crypto.randomUUID().replaceAll("-", "") +
+    crypto.randomUUID().replaceAll("-", "");
+  return {
+    verifier,
+    state: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+      "base64url",
+    ),
+    challenge: createHash("sha256").update(verifier).digest("base64url"),
+  };
+};
+async function nativeCode(f, browser, binding = nativeBindingFixture()) {
+  const u = await f.start(browser, {
+    challenge: binding.challenge,
+    state: binding.state,
+  });
+  const r = await browser.api(f.callback(u));
+  assert.equal(r.status, 303);
+  const callback = new URL(r.headers.get("location"));
+  assert.equal(callback.protocol, "work.tqer39.tsumikitext:");
+  assert.equal(callback.pathname, "/auth/callback");
+  assert.equal(callback.searchParams.get("state"), binding.state);
+  assert.deepEqual([...callback.searchParams.keys()].sort(), ["code", "state"]);
+  return { ...binding, code: callback.searchParams.get("code") };
+}
+const exchangeBody = ({ code, verifier, state }) => ({ code, verifier, state });
+
+test("native handoff binds PKCE/state, emits no browser/Google tokens, stores hashes only and is consumed once", async (t) => {
+  const f = await fixture(t),
+    a = f.browser();
+  const code = await nativeCode(f, a);
+  assert.equal(
+    (
+      await f.nativeAPI("/api/native/exchange", {
+        body: { ...exchangeBody(code), verifier: "a".repeat(43) },
+      })
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await f.nativeAPI("/api/native/exchange", {
+        body: { ...exchangeBody(code), state: "b".repeat(43) },
+      })
+    ).status,
+    401,
+  );
+  const result = await f.nativeAPI("/api/native/exchange", {
+    body: exchangeBody(code),
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.value));
+  assert.deepEqual(Object.keys(result.value).sort(), [
+    "accountID",
+    "expiresAt",
+    "id",
+    "token",
+  ]);
+  assert.match(result.value.token, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(result.value.accountID, /^[a-f0-9]{64}$/);
+  assert.ok(result.value.expiresAt <= Date.now() + 3600000);
+  assert.equal(result.headers.get("cache-control"), "no-store");
+  assert.equal(
+    (await f.nativeAPI("/api/native/exchange", { body: exchangeBody(code) }))
+      .status,
+    401,
+  );
+  const db = await f.db();
+  const stored = JSON.stringify([
+    (await db.prepare("SELECT * FROM app_native_handoff").all()).results,
+    (await db.prepare("SELECT * FROM app_native_session").all()).results,
+  ]);
+  assert.equal(stored.includes(result.value.token), false);
+  assert.equal(stored.includes(code.code), false);
+  assert.equal(stored.includes(code.verifier), false);
+  await f.restart();
+  assert.equal(
+    (
+      await f.nativeAPI("/api/session", {
+        method: "GET",
+        token: result.value.token,
+      })
+    ).status,
+    200,
+  );
+});
+
+test("concurrent native exchange returns one access token; missing native migration does not auto-create tables", async (t) => {
+  const f = await fixture(t),
+    a = f.browser(),
+    code = await nativeCode(f, a);
+  const results = await Promise.all(
+    [0, 1].map(() =>
+      f.nativeAPI("/api/native/exchange", { body: exchangeBody(code) }),
+    ),
+  );
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 401]);
+  const incomplete = await fixture(t, { nativeMigration: false });
+  const binding = nativeBindingFixture();
+  const response = await incomplete.nativeAPI(
+    "/api/native/authorize?" +
+      new URLSearchParams({
+        challenge: binding.challenge,
+        state: binding.state,
+      }),
+    { method: "GET" },
+  );
+  assert.equal(response.status, 503);
+  assert.equal(
+    (
+      await (
+        await incomplete.db()
+      )
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE name='app_native_session'",
+        )
+        .all()
+    ).results.length,
+    0,
+  );
+});
+
+test("native session is owner-bound, limited to textbook/session/budget routes and denied after native logout", async (t) => {
+  const f = await fixture(t, {
+      entry: "tests/workers/better-auth-textbook-entry.mjs",
+    }),
+    a = f.browser();
+  const code = await nativeCode(f, a),
+    token = (
+      await f.nativeAPI("/api/native/exchange", { body: exchangeBody(code) })
+    ).value.token;
+  const csrf = (await f.nativeAPI("/api/session", { method: "GET", token }))
+    .value.csrfToken;
+  const browserCsrf = (await a.api("/api/session")).value.csrfToken;
+  const wire = JSON.parse(
+    await readFile(
+      new URL("../fixtures/native-textbook-v1.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const request = JSON.parse(Buffer.from(wire.requestData, "base64"));
+  const input = {
+    requestId: request.id,
+    purpose: "book-addition",
+    modelId: "openai-luna-candidate",
+    requestData: wire.requestData,
+    requestDigest: wire.requestDigest,
+  };
+  assert.equal(
+    (
+      await a.api(
+        "/api/credentials/openai",
+        "POST",
+        {
+          requestId: randomUUID(),
+          expectedRevision: 0,
+          model: "gpt-6-luna",
+          key: "DUMMY-ONLY-" + randomUUID(),
+        },
+        browserCsrf,
+      )
+    ).status,
+    200,
+  );
+  assert.equal(
+    (await f.nativeAPI("/api/credentials/openai", { method: "GET", token }))
+      .status,
+    401,
+  );
+  assert.equal(
+    (
+      await f.nativeAPI("/api/textbooks/generate", {
+        body: input,
+        token,
+        csrf: browserCsrf,
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.nativeAPI("/api/textbooks/generate", {
+        body: input,
+        token,
+        csrf,
+        headers: { Origin: "https://evil.test" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (
+      await f.nativeAPI("/api/session", {
+        method: "GET",
+        token,
+        headers: { Cookie: "injected=value" },
+      })
+    ).status,
+    401,
+  );
+  const generated = await f.nativeAPI("/api/textbooks/generate", {
+    body: input,
+    token,
+    csrf,
+  });
+  assert.equal(generated.value.status, "complete");
+  assert.equal(generated.value.draft.data, wire.draftData);
+  assert.equal(
+    (await f.nativeAPI("/api/native/logout", { body: {}, token })).status,
+    200,
+  );
+  assert.equal(
+    (await f.nativeAPI("/api/session", { method: "GET", token })).status,
+    401,
+  );
+  assert.equal((await a.api("/api/auth/status")).value.authenticated, true);
+});
+
+test("parent browser logout/epoch, parent expiry and handoff expiry cannot be bypassed by a native token/code", async (t) => {
+  for (const mode of ["logout", "epoch", "parent-expiry", "code-expiry"]) {
+    const f = await fixture(t),
+      a = f.browser(),
+      code = await nativeCode(f, a),
+      db = await f.db();
+    if (mode === "code-expiry") {
+      await db.prepare("UPDATE app_native_handoff SET expires=0").run();
+      assert.equal(
+        (
+          await f.nativeAPI("/api/native/exchange", {
+            body: exchangeBody(code),
+          })
+        ).status,
+        401,
+      );
+      continue;
+    }
+    const token = (
+      await f.nativeAPI("/api/native/exchange", { body: exchangeBody(code) })
+    ).value.token;
+    assert.equal(
+      (await f.nativeAPI("/api/budget", { method: "GET", token })).status,
+      200,
+    );
+    if (mode === "logout")
+      await a.api(
+        "/api/auth/logout",
+        "POST",
+        {},
+        (await a.api("/api/auth/status")).value.csrfToken,
+      );
+    else if (mode === "epoch")
+      await db.prepare("UPDATE app_auth_browser SET epoch=epoch+1").run();
+    else
+      await db
+        .prepare("UPDATE session SET expiresAt=?")
+        .bind(new Date(0).toISOString())
+        .run();
+    assert.equal(
+      (await f.nativeAPI("/api/budget", { method: "GET", token })).status,
+      401,
+      mode,
+    );
+  }
 });

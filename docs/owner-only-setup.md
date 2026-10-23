@@ -68,7 +68,8 @@ Never embed real keys in examples. The owner's LLM keys belong in the applicatio
 ## Database and pre-publication checks
 
 1. Prepare authentication-only D1 and bind it to AUTH_DB. Put the real database_id in the target Worker's configuration.
-   Apply migrations/auth/0001_better_auth.sql and 0002_app_guard.sql in that order.
+   Apply migrations/auth/0001_better_auth.sql, 0002_app_guard.sql and 0003_native_handoff.sql in that order.
+   The third migration is required for the native handoff endpoints; this local implementation did not apply it to Dev.
 2. Bind ACCOUNTS to the SQLite Durable Object AccountVault, applying the v1 migration in wrangler.jsonc.
    Authentication uses D1; BYOK/per-person budgets use DO. The old LoginState DO/AUTH_SESSIONS are unnecessary.
 3. Confirm Workers Free/D1/SQLite DO eligibility, current free allowances, and stop/billing settings when limits are exceeded.

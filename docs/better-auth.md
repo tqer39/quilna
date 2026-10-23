@@ -72,14 +72,53 @@ Tests use only temporary D1/DO instances, signing keys/dummy secrets that cannot
 Temporary databases are removed after tests; real Cloudflare accounts and existing secrets are not searched.
 
 migrations/auth/0001_better_auth.sql was generated locally from the pinned version; 0002_app_guard.sql defines application safety boundaries.
+0003_native_handoff.sql adds native handoff bindings and hashed native-session/code tables; apply it after 0002 before using the native endpoints.
 To reproduce generation, use `node scripts/auth-schema.mjs` (temporary Miniflare D1 only).
 Production requests do not run migrations automatically. AUTH_DB in wrangler.jsonc has no real database_id configured.
 The old LoginState DO/AUTH_SESSIONS/AUTH_STATE_KEYRING are no longer needed.
 
-Verification succeeded for mise run lint, typecheck, frontend/Workers builds, 33 frontend tests, 32 server tests, and 24 Workers tests.
+Earlier recorded verification succeeded for mise run lint, typecheck, frontend/Workers builds, 33 frontend tests, 32 server tests, and 24 Workers tests.
 All 82 Chromium tests and 82 installed-Chrome tests also passed, including existing QA at 320px/390px/1440px.
 Temporary Workers serving confirmed disabled real keys and auth/session 503 at 390px/1440px; screenshots were taken and the server stopped.
 Production CPU, Google acceptance, cookie delivery, and charges remain unverified.
+
+## Native session handoff (local implementation)
+
+The native handoff reuses the same Google Web client, fixed HTTPS Google callback, verified owner policy and one-hour parent session.
+It does not expose a Google token or browser session cookie to the app, install Better Auth's one-time-token/bearer plugins, add scopes or register another provider client.
+Following [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252.html), the intended native UI uses an external authentication session with a per-attempt state and S256 PKCE verifier.
+The fixed app callback is `work.tqer39.tsumikitext:/auth/callback`; request-selected redirect destinations are not accepted.
+The server and Core client are implemented; ASWebAuthenticationSession presentation, callback registration, settings/UI and remote generation integration remain pending.
+
+`GET /api/native/authorize?challenge=...&state=...` displays a nonce-protected Japanese login page.
+Its button sends the binding with the existing CSRF-protected Google sign-in start; the D1 OAuth attempt retains it.
+After a valid callback, the server redirects with only a 256-bit one-use code and the original state, or an error and state.
+Codes expire within two minutes and cannot outlive the parent session. D1 stores code hashes and challenges, not plaintext codes or native verifiers.
+`POST /api/native/exchange` accepts exactly `{code,verifier,state}` with the exact service Origin, JSON, no cookie/Authorization header and a 2,048-byte limit.
+The verifier/state must match. A D1 atomic batch consumes the code once while checking the live parent session/browser epoch; concurrent exchanges produce at most one token.
+The response contains a native access token, device-session UUID, opaque account hash and Unix-millisecond expiry. No automatic exchange retry occurs.
+Failure to receive the response can leave an inaccessible token until expiry; it does not permit replaying the code.
+
+Native tokens are hashed in D1, expire within one hour/the parent lifetime, and cannot refresh themselves.
+Each request rechecks the parent user, verified allowed email, parent expiry and browser epoch. Browser logout/re-login/expiry invalidates child access.
+A native principal uses the same account subject but a separate device-session ID, so browser and device CSRF tokens cannot be interchanged.
+Bearer access is limited to session/budget metadata and whole-book generation/review; it cannot register/read/change BYOK credentials or invoke the CAA proposal API.
+Cookies and bearer credentials cannot be mixed. Textbook writes still require the device session's CSRF token.
+`POST /api/native/logout` requires exact Origin, a native bearer and `{}` without cookies; it deletes that device token and leaves the browser's own login unchanged.
+Authentication database failures have no cookie/in-memory fallback. This does not enable real-key input or model requests.
+
+`NativeAuthenticationClient` prepares the authorization URL, validates the exact callback/state and exchanges the code over bounded, redirect-refusing HTTPS.
+It exposes only redacted public metadata, binds stored sessions to the service origin, and uses Data Protection Keychain with `WhenUnlockedThisDeviceOnly` and synchronization disabled.
+There is no preference/file fallback. Tests inject disposable in-memory storage; signed-device Keychain operation is not yet verified.
+Cancellation/account changes discard late responses. In-flight exchange/storage/logout operations must finish before a new attempt; a cancelled late secure write is removed rather than restored.
+An issued token is revoked once if storage fails or a cancelled exchange completes late. Cleanup/remote logout may remain unconfirmed during network/storage failure; the server expiry remains the upper bound.
+Local logout immediately removes usable in-memory state and reports failed secure deletion or remote revocation instead of claiming both succeeded.
+Normal ReaderAppView startup does not install this client or display a working native sign-in flow.
+
+Offline workerd/D1 tests cover PKCE/state mismatch, concurrent/replayed/expired exchange, hashed storage, restart, scope/CSRF isolation and parent/device revocation.
+Swift regressions cover callback binding, restore/origin binding, expired access, cancellation-ignoring success/error, secure-write/logout races and storage/remote-logout failure.
+Browser tests operate the actual nonce-protected page with fully intercepted Google/API requests on desktop/mobile; they are not a live Google grant or native system-browser run.
+Source references checked 2026-10-23: [D1 atomic batches](https://developers.cloudflare.com/d1/worker-api/d1-database/), [Apple web authentication sessions](https://developer.apple.com/documentation/authenticationservices/authenticating-a-user-through-a-web-service), and [Keychain accessibility](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly).
 
 ## Minimum steps toward a live environment
 
@@ -98,7 +137,7 @@ cloud resource creation, purchases, push/PR/deploy, or live Google/LLM requests.
 
 Mac Studio Miniflare tests do not guarantee production CPU, latency, or costs.
 Google signature verification, state encryption, D1/DO CPU usage, and cold starts need measurement in owner-only Dev.
-The local bundle is approximately 2.48MB, or approximately 421KB gzipped.
+The earlier recorded local bundle was approximately 2.48MB, or approximately 421KB gzipped; this is not the current native-handoff bundle measurement.
 Compliance with Workers Free CPU limits is not established; bundle-size checks do not replace CPU tests.
 Include D1/DO costs in each person's fixed operating costs and confirm applicable prices, free allowances, and charge ceilings.
 Production cookie delivery, D1 failures/backups/PITR, real billing, and physical Windows/Linux machines remain unverified.
