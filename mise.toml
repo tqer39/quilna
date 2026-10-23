@@ -19,6 +19,10 @@ run = "sh apple/scripts/check-native.sh test"
 description = "macOS向けSwiftUIアプリをビルド"
 run = "sh apple/scripts/check-native.sh build"
 
+[tasks."apple:startup-ui"]
+description = "合成4000行のMac起動時の警告と保存値を検査（GUIセッション必須）"
+run = "sh apple/scripts/test-macos-startup.sh"
+
 [tasks."apple:benchmark"]
 description = "10万記事のDB読取が全測定で100ms未満か検証"
 run = "sh apple/scripts/benchmark-db.sh"

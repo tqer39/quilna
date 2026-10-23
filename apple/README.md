@@ -277,14 +277,23 @@ including empty and error states and after opening article details. iOS explicit
 navigation-bar drawer placement; macOS keeps automatic placement. This checks the filter-navigation issue
 found during runtime QA; a passing build alone does not prove this behavior.
 
-On macOS, changing the sidebar filter or search query creates a fresh article list and returns it to the top.
-The model and search field remain outside that identity; refresh, management open/close, and paging within the same filter/query retain the list.
-This avoids reusing AppKit row-height state across different filters/queries (Issue #23).
+On macOS, the article pane uses a single-column Table with the existing article selection and row content.
+The next-page button is below the table. Titles, source labels and original/Japanese previews retain their line limits and variable row heights.
+This replaces the List path that reproduced AppKit row-height reentrancy at 4,000-row startup (Issue #23).
+Changing the sidebar filter or search query starts a fresh scroll context and returns to the top.
+The model and search field remain outside that identity; refresh, management open/close, and paging within the same filter/query retain it.
+The iOS article list and navigation links are unchanged.
 For the native regression, use a dedicated library with at least 150 mixed-height article rows and a saved bookmark with Japanese text.
 Repeat Bookmarks → select the saved article → All at least three times; inspect unfiltered process logs for NSTableView reentrancy warnings.
 Also verify feed-to-feed switches, keyboard row selection, search text/results, saved Japanese, and management open/close.
 After a short search, enter a query with more than 50 hits, scroll to the final row, and load the next page; the first page must stay reachable.
 A Swift unit-test pass does not establish this AppKit runtime behavior.
+
+Run the optional large-library startup warning smoke check in a graphical macOS session with `mise run apple:startup-ui`.
+It builds a separate diagnostic host of the real reader, seeds 4,000 synthetic cached articles, uses an offline fetcher,
+and requires the full model row count, a live process after layout observation, no reentrancy warning, and identical saved-value snapshots before/after.
+It retains source/bundle hashes, raw logs and the fixture in a new ignored `.local-state/startup-ui.*` directory.
+This is separate from the unit-test/CI tasks, first-frame timing, and manual navigation/accessibility validation.
 
 ## Storage and search engine selection
 

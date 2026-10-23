@@ -104,54 +104,12 @@ struct FeedReaderView: View {
                     }
                     .accessibilityIdentifier("article-search-empty")
                 } else {
-                    List(selection: $model.selectedArticleID) {
-                        ForEach(model.visibleArticles) { article in
-                            NavigationLink(value: article.id) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                if let translation = model.searchResult(for: article.id)?.translation,
-                                   !translation.title.isEmpty || !translation.body.isEmpty {
-                                    if !translation.title.isEmpty {
-                                        Text(translation.title).font(.headline).lineLimit(3)
-                                    }
-                                    Text("原文: " + (article.title.isEmpty ? "無題の記事" : article.title))
-                                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                    if !translation.body.isEmpty {
-                                        Text(translation.body).font(.callout).lineLimit(2)
-                                    }
-                                } else {
-                                    Text(article.title.isEmpty ? "無題の記事" : article.title)
-                                    .font(.headline).lineLimit(3)
-                                    let preview = article.translationSourceBody.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    if model.showsSearchResults && !preview.isEmpty {
-                                        Text(preview).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-                                    }
-                                }
-                                HStack {
-                                    Text(sourceName(for: article))
-                                    if let date = article.publishedAt {
-                                        Text(date, format: .dateTime.year().month().day())
-                                    }
-                                }
-                                .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            .accessibilityIdentifier("article-" + article.id)
-                        }
-                        if model.showsSearchResults && model.canLoadMoreSearchResults {
-                            Button("さらに50件を読み込む") { model.loadMoreSearchResults() }
-                                .accessibilityIdentifier("article-search-load-more")
-                        } else if model.isLoadingMoreSearchResults {
-                            ProgressView("検索結果を読み込み中")
-                                .accessibilityIdentifier("article-search-page-loading")
-                        }
-                    }
+                    articleCollection
                 }
             }
             #if os(macOS)
-            // A filter or query starts a different list. Reusing AppKit's
-            // row-height state across those replacements can reenter its
-            // height calculation (see #23). Keep model/search-field state
-            // outside this identity; refresh and paging retain the list.
+            // A filter or query starts a new scroll context. Keep model and
+            // search-field state outside it; refresh and paging retain it.
             .id(ArticleListContext(filter: filterSelection.wrappedValue,
                                    search: model.showsSearchResults ? model.searchText : nil))
             #endif
@@ -171,6 +129,74 @@ struct FeedReaderView: View {
         .task { await model.initialize() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await model.refresh() } }
+        }
+    }
+
+    @ViewBuilder
+    private var articleCollection: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            // Table avoids the reproduced List/OutlineListCoordinator height
+            // reentrancy at large-library startup (see #23), retaining all rows.
+            Table(model.visibleArticles, selection: $model.selectedArticleID) {
+                TableColumn("記事") { article in
+                    articleRow(article)
+                        .accessibilityIdentifier("article-" + article.id)
+                }
+            }
+            .tableColumnHeaders(.hidden)
+            .tableStyle(.inset(alternatesRowBackgrounds: false))
+            searchPageControls
+        }
+        #else
+        List(selection: $model.selectedArticleID) {
+            ForEach(model.visibleArticles) { article in
+                NavigationLink(value: article.id) { articleRow(article) }
+                    .accessibilityIdentifier("article-" + article.id)
+            }
+            searchPageControls
+        }
+        #endif
+    }
+
+    private func articleRow(_ article: FeedArticle) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let translation = model.searchResult(for: article.id)?.translation,
+               !translation.title.isEmpty || !translation.body.isEmpty {
+                if !translation.title.isEmpty {
+                    Text(translation.title).font(.headline).lineLimit(3)
+                }
+                Text("原文: " + (article.title.isEmpty ? "無題の記事" : article.title))
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                if !translation.body.isEmpty {
+                    Text(translation.body).font(.callout).lineLimit(2)
+                }
+            } else {
+                Text(article.title.isEmpty ? "無題の記事" : article.title)
+                    .font(.headline).lineLimit(3)
+                let preview = article.translationSourceBody.trimmingCharacters(in: .whitespacesAndNewlines)
+                if model.showsSearchResults && !preview.isEmpty {
+                    Text(preview).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            HStack {
+                Text(sourceName(for: article))
+                if let date = article.publishedAt {
+                    Text(date, format: .dateTime.year().month().day())
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var searchPageControls: some View {
+        if model.showsSearchResults && model.canLoadMoreSearchResults {
+            Button("さらに50件を読み込む") { model.loadMoreSearchResults() }
+                .accessibilityIdentifier("article-search-load-more")
+        } else if model.isLoadingMoreSearchResults {
+            ProgressView("検索結果を読み込み中")
+                .accessibilityIdentifier("article-search-page-loading")
         }
     }
 
