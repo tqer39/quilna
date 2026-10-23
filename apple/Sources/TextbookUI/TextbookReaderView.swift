@@ -4,8 +4,9 @@ import TextbookCore
 
 @MainActor
 final class ReaderModel: ObservableObject {
-    let book = Textbook.introductory
-    @Published var selectedPage: String? = Textbook.introductory.sections.first?.id
+    let book: Textbook
+    let historyPageID: String
+    @Published var selectedPage: String?
     @Published var selectedOption: String?
     @Published var feedback: AnswerAttempt?
     @Published var history: [AnswerAttempt] = []
@@ -16,9 +17,14 @@ final class ReaderModel: ObservableObject {
     private var answersByQuestion: [String: AnswerAttempt] = [:]
     private let dataDirectory: URL?
 
-    init(dataDirectory: URL?, store: (any AnswerHistoryStoring)? = nil) {
+    init(dataDirectory: URL?, store: (any AnswerHistoryStoring)? = nil, book: Textbook = .introductory) {
         self.dataDirectory = dataDirectory
         self.store = store
+        self.book = book
+        selectedPage = book.sections.first?.id
+        var historyID = "history"
+        while book.sections.contains(where: { $0.id == historyID }) { historyID = "_" + historyID }
+        historyPageID = historyID
     }
 
     var section: LearningSection? { book.sections.first { $0.id == selectedPage } }
@@ -94,9 +100,11 @@ final class ReaderModel: ObservableObject {
 
 public struct TextbookReaderView: View {
     @StateObject private var model: ReaderModel
+    private let generated: GeneratedTextbookRecord?
 
-    public init(dataDirectory: URL? = nil) {
-        _model = StateObject(wrappedValue: ReaderModel(dataDirectory: dataDirectory))
+    public init(dataDirectory: URL? = nil, generated: GeneratedTextbookRecord? = nil) {
+        self.generated = generated
+        _model = StateObject(wrappedValue: ReaderModel(dataDirectory: dataDirectory, book: generated?.textbook ?? .introductory))
     }
 
     public var body: some View {
@@ -112,10 +120,10 @@ public struct TextbookReaderView: View {
                     }
                 }
                 Section {
-                    NavigationLink(value: "history") {
+                    NavigationLink(value: model.historyPageID) {
                         Label("回答履歴", systemImage: "clock")
                     }
-                        .tag("history")
+                        .tag(model.historyPageID)
                         .accessibilityIdentifier("history-navigation")
                 }
             }
@@ -124,7 +132,7 @@ public struct TextbookReaderView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     status
-                    if model.selectedPage == "history" { history }
+                    if model.selectedPage == model.historyPageID { history }
                     else if let section = model.section { lesson(section) }
                     else { Text("目次から学ぶ節を選んでください。") }
                     Divider()
@@ -138,7 +146,7 @@ public struct TextbookReaderView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .center)
             }
-            .navigationTitle(model.selectedPage == "history" ? "回答履歴" : model.book.title)
+            .navigationTitle(model.selectedPage == model.historyPageID ? "回答履歴" : model.book.title)
         }
         .task { await model.initialize() }
         .onChange(of: model.selectedPage) { _, _ in model.changePage() }
@@ -146,11 +154,11 @@ public struct TextbookReaderView: View {
 
     private var status: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("オフラインで学べる固定教材")
+            Text(generated == nil ? "オフラインで学べる固定教材" : "出典と検証結果を保存した教材")
                 .font(.subheadline.bold())
-            Text("固定教材と回答履歴はオフラインで利用できます。AI生成とクラウド同期は未接続です。")
+            Text(generated == nil ? "固定教材と回答履歴はオフラインで利用できます。クラウド同期は未接続です。" : "保存した版をオフラインで読めます。独立検証は正しさを保証するものではなく、出典も照合してください。")
                 .font(.footnote)
-            Text("教材 v\(model.book.version) ・3節 ・目安5〜10分")
+            Text("教材 v\(model.book.version) ・\(model.book.sections.count)節" + (generated == nil ? " ・目安5〜10分" : ""))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -167,8 +175,27 @@ public struct TextbookReaderView: View {
                 Text("この節の目標").font(.headline)
                 Text(section.objective)
             }
+            if let metadata = generated?.reviewed.candidate.draft.value.lessons.first(where: { $0.content.id == section.id }) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("前提").font(.headline)
+                    if metadata.prerequisiteSectionIDs.isEmpty && metadata.assumedKnowledge.isEmpty {
+                        Text("この教材内で先に読む節や、追加の予備知識は指定されていません。")
+                    }
+                    ForEach(metadata.prerequisiteSectionIDs, id: \.self) { id in
+                        Button(model.book.sections.first(where: { $0.id == id })?.title ?? id) { model.selectedPage = id }
+                    }
+                    ForEach(Array(metadata.assumedKnowledge.enumerated()), id: \.offset) { _, item in Text(item) }
+                }
+            }
             ForEach(Array(section.paragraphs.enumerated()), id: \.offset) { _, paragraph in
                 Text(paragraph).lineSpacing(6).textSelection(.enabled)
+            }
+            if let generated, let metadata = generated.reviewed.candidate.draft.value.lessons.first(where: { $0.content.id == section.id }) {
+                Text("例題").font(.headline)
+                Text(metadata.workedExample).lineSpacing(6).textSelection(.enabled)
+                    .accessibilityIdentifier("worked-example")
+                citationDetails("説明の根拠", citations: metadata.explanationEvidence, record: generated)
+                citationDetails("例題の根拠", citations: metadata.exampleEvidence, record: generated)
             }
         }
         Divider()
@@ -177,6 +204,9 @@ public struct TextbookReaderView: View {
             Text("適切なものを1つ選んでください。正誤はこの問題への回答を示すもので、理解全体の判定ではありません。")
                 .font(.footnote).foregroundStyle(.secondary)
             Text(section.question.prompt).font(.headline)
+            if let generated, let metadata = generated.reviewed.candidate.draft.value.lessons.first(where: { $0.content.id == section.id }) {
+                citationDetails("問題の根拠", citations: metadata.questionEvidence, record: generated)
+            }
             ForEach(section.question.options) { option in
                 Button {
                     model.selectedOption = option.id
@@ -199,6 +229,14 @@ public struct TextbookReaderView: View {
                     Label(answer.isCorrect ? "この回答は正解です" : "この回答を見直しましょう", systemImage: answer.isCorrect ? "checkmark.circle" : "arrow.clockwise")
                         .font(.headline)
                     Text(option.explanation).lineSpacing(5)
+                    if let generated, let metadata = generated.reviewed.candidate.draft.value.lessons.first(where: { $0.content.id == section.id }) {
+                        ForEach(section.question.options) { choice in
+                            DisclosureGroup("選択肢の説明: " + choice.text) {
+                                Text(choice.explanation).textSelection(.enabled)
+                                citationDetails("この説明の根拠", citations: metadata.optionEvidence[choice.id] ?? [], record: generated)
+                            }
+                        }
+                    }
                     Text(model.isSaved ? "端末に保存済み" : "未保存（画面内に保持）")
                         .font(.caption).bold()
                         .accessibilityIdentifier("answer-save-state")
@@ -220,6 +258,28 @@ public struct TextbookReaderView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(model.selectedOption == nil || model.isSaving)
                     .accessibilityIdentifier("check-answer")
+            }
+        }
+    }
+
+    private func citationDetails(_ title: String, citations: [GenerationCitation], record: GeneratedTextbookRecord) -> some View {
+        DisclosureGroup(title) {
+            ForEach(Array(citations.enumerated()), id: \.offset) { _, citation in
+                if let source = record.reviewed.request.value.sources.first(where: { $0.id == citation.sourceID }) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(source.title).font(.headline)
+                        Text(citation.quote).textSelection(.enabled)
+                        if let url = source.url { Link("元の記事を開く", destination: url) }
+                        else { Text("元記事URLの提供なし") }
+                        if let published = source.publishedAt { Text("フィードの公開日: " + published.formatted()) }
+                        Text("出典の固定日時: " + source.capturedAt.formatted())
+                        if let translation = source.translation {
+                            Text("保存済み翻訳への参照: " + translation.targetLanguage)
+                            Text("翻訳内容の識別子: " + translation.translationDigest).font(.caption).textSelection(.enabled)
+                        }
+                    }
+                    .font(.footnote).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                }
             }
         }
     }

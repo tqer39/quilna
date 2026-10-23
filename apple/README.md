@@ -25,7 +25,7 @@ Correct/incorrect feedback describes the answer to each question. It does not cl
 AI textbook generation and synchronization between devices are not connected.
 The app does not execute arbitrary HTML / JavaScript or model-generated code.
 
-### Generation foundation (not connected to the app UI)
+### Textbook preparation, catalog and generation contract
 
 The Core now has bounded source snapshots, a whole-textbook draft/review contract, and an immutable SQLite textbook store.
 A request holds at most three selected original excerpts (6,000 UTF-8 bytes each), publication/capture dates, source fingerprints and links to the exact saved translations; translation bodies and answer history are not included.
@@ -36,9 +36,17 @@ Different invocation IDs represent separate executions, not proof of correctness
 
 The store appends immutable textbook versions with their source/draft/review bytes, refuses conflicting or skipped versions and supports retrying identical writes.
 Question identity remains textbook ID + version + question ID, so a new answer key cannot reinterpret old answer history.
-The default generation service reports that it is disconnected. Source-selection UI, progress/cancellation/retry, catalog navigation, dedicated backend integration and live content evaluation remain unconnected.
+The app now offers saved-article selection, editable original excerpts, a frozen request preview and a paged catalog of stored textbook versions.
+Readers display prerequisites, worked examples and inspectable source citations; answer history stays separate for each version.
+The generation/review/save state machine supports cancellation, late-response rejection and retrying a failed save with the same reviewed bytes.
+“中止して閉じる” cancels generation or review and closes the presentation without waiting for an uncooperative provider.
+Reopening preserves the pending cancellation and prevents retry until the operation returns; late results are not saved.
+Once saving begins, closing waits for its actual result because an already submitted write may commit.
+The default generation service remains disconnected: the normal app cannot send generation requests.
+Dedicated backend integration and live content evaluation remain pending.
 Separately preserving publisher update timestamps is still required; the current source value retains the existing feed publication date plus content fingerprint and capture date.
-No live provider sending, billing, or native generation UI validation has been performed.
+Synthetic source preview, catalog reading and answer persistence were operated on macOS and iOS Simulator; cancellation/close behavior was operated in a macOS diagnostic using the same UI/model code.
+Automated regressions include cancellation-ignoring generation/review and save-only retry. Live provider sending, billing, physical-device validation and model-quality evaluation have not been performed.
 
 ## Information collection and translation
 

@@ -29,6 +29,24 @@ final class GeneratedTextbookStoreTests: XCTestCase {
         XCTAssertEqual(restored?.textbook, record.textbook)
     }
 
+    func testCatalogPagesKeepEveryImmutableVersionWithoutDuplicates() async throws {
+        let store = try GeneratedTextbookStore(url: database)
+        let firstID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        let secondID = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        let first = try record(bookID: firstID), second = try record(bookID: secondID)
+        let next = try record(bookID: firstID, version: 2)
+        try await store.save(first, expectedPreviousVersion: 0)
+        try await store.save(next, expectedPreviousVersion: 1)
+        try await store.save(second, expectedPreviousVersion: 0)
+        let pageOne = try await store.records(limit: 2)
+        XCTAssertEqual(pageOne.map(\.data), [next.data, first.data])
+        let cursor = GeneratedTextbookCursor(bookID: firstID, version: 1)
+        let pageTwo = try await store.records(after: cursor, limit: 2)
+        XCTAssertEqual(pageTwo.map(\.data), [second.data])
+        let end = try await store.records(after: GeneratedTextbookCursor(bookID: secondID, version: 1), limit: 2)
+        XCTAssertTrue(end.isEmpty)
+    }
+
     func testSameVersionCannotBeOverwrittenAndExactRetriesRemainIdempotent() async throws {
         let store = try GeneratedTextbookStore(url: database)
         let first = try record()

@@ -38,6 +38,18 @@ private actor SuspendedHistory: AnswerHistoryStoring {
 
 @MainActor
 final class ReaderModelTests: XCTestCase {
+    func testGeneratedSectionNamedHistoryDoesNotCollideWithHistoryNavigation() {
+        let original = Textbook.introductory.sections[0]
+        let section = LearningSection(id: "history", title: "History lesson", objective: original.objective,
+                                      paragraphs: original.paragraphs, question: original.question)
+        let book = Textbook(id: UUID().uuidString, version: 2, title: "Generated history", sections: [section])
+        let model = ReaderModel(dataDirectory: nil, book: book)
+        XCTAssertEqual(model.book, book)
+        XCTAssertEqual(model.selectedPage, "history")
+        XCTAssertEqual(model.section?.title, "History lesson")
+        XCTAssertNotEqual(model.historyPageID, model.selectedPage)
+    }
+
     func testNavigationDuringSaveDoesNotMarkAnotherQuestionAsSaved() async throws {
         let history = SuspendedHistory()
         let model = ReaderModel(dataDirectory: nil, store: history)

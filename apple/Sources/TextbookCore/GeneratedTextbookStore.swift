@@ -81,6 +81,13 @@ public protocol GeneratedTextbookStoring: Sendable {
     func record(bookID: UUID, version: Int) async throws -> GeneratedTextbookRecord?
 }
 
+public struct GeneratedTextbookCursor: Equatable, Sendable {
+    public let bookID: UUID
+    public let version: Int
+
+    public init(bookID: UUID, version: Int) { self.bookID = bookID; self.version = version }
+}
+
 // Only the store actor uses this handle; SQLite never escapes its isolation.
 private final class GeneratedTextbookConnection: @unchecked Sendable {
     let pointer: OpaquePointer
@@ -195,6 +202,39 @@ public actor GeneratedTextbookStore: GeneratedTextbookStoring {
             guard record.bookID == bookID, record.version == version else { throw GeneratedTextbookStoreError.corrupted }
             return record
         default: throw GeneratedTextbookStoreError.corrupted
+        }
+    }
+
+    /// Bounded keyset pagination. New versions appear on refresh; old versions
+    /// remain independently readable. Validate each payload before exposing it.
+    public func records(after cursor: GeneratedTextbookCursor? = nil, limit: Int = 20) throws -> [GeneratedTextbookRecord] {
+        guard (1...20).contains(limit), cursor.map({ $0.version > 0 }) ?? true else {
+            throw GeneratedTextbookStoreError.invalidVersion
+        }
+        let query = """
+            SELECT book_id, version FROM textbooks
+            WHERE book_id > ? OR (book_id = ? AND version < ?)
+            ORDER BY book_id ASC, version DESC LIMIT ?
+            """
+        let statement = try Self.prepare(connection.pointer, query)
+        defer { sqlite3_finalize(statement) }
+        try Self.bind(cursor?.bookID.uuidString ?? "", at: 1, in: statement)
+        try Self.bind(cursor?.bookID.uuidString ?? "", at: 2, in: statement)
+        guard sqlite3_bind_int64(statement, 3, Int64(cursor?.version ?? 0)) == SQLITE_OK,
+              sqlite3_bind_int64(statement, 4, Int64(limit)) == SQLITE_OK else { throw GeneratedTextbookStoreError.unavailable }
+        var result: [GeneratedTextbookRecord] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return result
+            case SQLITE_ROW:
+                guard sqlite3_column_type(statement, 0) == SQLITE_TEXT,
+                      let text = sqlite3_column_text(statement, 0), let id = UUID(uuidString: String(cString: text)),
+                      sqlite3_column_type(statement, 1) == SQLITE_INTEGER else { throw GeneratedTextbookStoreError.corrupted }
+                let version = Int(sqlite3_column_int64(statement, 1))
+                guard let record = try record(bookID: id, version: version) else { throw GeneratedTextbookStoreError.corrupted }
+                result.append(record)
+            default: throw GeneratedTextbookStoreError.corrupted
+            }
         }
     }
 

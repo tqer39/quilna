@@ -13,7 +13,7 @@ public struct ReaderAppView: View {
             FeedReaderView(dataDirectory: dataDirectory)
                 .tabItem { Label("情報収集", systemImage: "newspaper") }
                 .accessibilityIdentifier("information-tab")
-            TextbookReaderView(dataDirectory: dataDirectory)
+            TextbookWorkspaceView(dataDirectory: dataDirectory)
                 .tabItem { Label("教科書", systemImage: "book.closed") }
                 .accessibilityIdentifier("textbook-tab")
         }
