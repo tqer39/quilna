@@ -1,5 +1,6 @@
 import SwiftUI
 import TextbookCore
+import UniformTypeIdentifiers
 
 @MainActor
 final class TextbookWorkspaceModel: ObservableObject {
@@ -40,6 +41,10 @@ struct TextbookWorkspaceView: View {
     @StateObject private var generation: TextbookGenerationModel
     @State private var showsComposer = false
     @State private var showsAccount = false
+    @State private var showsImporter = false
+    @State private var transfer: TextbookTransferPresentation?
+    @State private var selectedShared: SharedTextbookArchive?
+    @StateObject private var sharing: TextbookSharingModel
     @StateObject private var account: NativeAccountModel
     private let usesAuthentication: Bool
     @Environment(\.scenePhase) private var scenePhase
@@ -48,6 +53,7 @@ struct TextbookWorkspaceView: View {
          authentication: NativeAuthenticationClient? = nil, loginBrowser: (any NativeLoginBrowser)? = nil) {
         self.dataDirectory = dataDirectory
         _model = StateObject(wrappedValue: TextbookWorkspaceModel(dataDirectory: dataDirectory))
+        _sharing = StateObject(wrappedValue: TextbookSharingModel(dataDirectory: dataDirectory))
         let remote = authentication.map { RemoteTextbookGenerationClient(authentication: $0) }
         let generation: TextbookGenerationModel
         if let remote {
@@ -65,21 +71,49 @@ struct TextbookWorkspaceView: View {
         VStack(spacing: 0) {
             HStack {
                 Menu {
-                    Button("固定教材: モデルとエージェント") { model.selected = nil }
+                    Button("固定教材: モデルとエージェント") { model.selected = nil; selectedShared = nil }
                     ForEach(model.records, id: \.digest) { record in
-                        Button(record.textbook.title + " v\(record.version)") { model.selected = record }
+                        Button(record.textbook.title + " v\(record.version)") { model.selected = record; selectedShared = nil }
                     }
                     Divider()
                     if model.hasMore { Button("さらに20版を読み込む") { Task { await model.load(reset: false) } } }
                     Button("教材一覧を再読み込み") { Task { await model.load(reset: true) } }
+                    if !sharing.archives.isEmpty {
+                        Divider()
+                        ForEach(sharing.archives, id: \.record.digest) { archive in
+                            Button("取り込み: " + archive.record.textbook.title + " v\(archive.record.version)") {
+                                selectedShared = archive; model.selected = nil
+                            }
+                        }
+                        if sharing.hasMore { Button("取り込み教材をさらに20版読み込む") { Task { await sharing.load(reset: false) } }.disabled(sharing.isLoading) }
+                    }
                 } label: { Label("教材を選ぶ", systemImage: "books.vertical") }
                 .accessibilityIdentifier("choose-textbook")
                 .disabled(model.isLoading)
                 Spacer()
+                Menu {
+                    Button("選択した教材を書き出す") {
+                        sharing.message = nil
+                        if let selectedShared {
+                            transfer = TextbookTransferPresentation(archive: selectedShared, importing: false)
+                        } else if let record = model.selected {
+                            Task {
+                                do { transfer = TextbookTransferPresentation(archive: try await sharing.prepareExport(record), importing: false) }
+                                catch { sharing.message = error.localizedDescription }
+                            }
+                        }
+                    }.disabled(model.selected == nil && selectedShared == nil)
+                    Button("教材ファイルを取り込む") { showsImporter = true }
+                } label: { Image(systemName: "square.and.arrow.up").accessibilityLabel("教材ファイル") }
+                    .accessibilityIdentifier("textbook-file-menu")
+                    .help("教材ファイルの書き出し・取り込み")
+                    .disabled(sharing.isReading || sharing.isSaving)
                 Button { showsAccount = true } label: { Label("アカウント", systemImage: "person.crop.circle") }
                     .accessibilityIdentifier("native-account")
+                    .disabled(sharing.isReading || sharing.isSaving)
                 Button("教材を作る") { showsComposer = true }
                     .accessibilityIdentifier("create-textbook")
+                    .disabled(sharing.isReading || sharing.isSaving)
             }.padding(10)
             if let message = model.message {
                 HStack {
@@ -87,10 +121,23 @@ struct TextbookWorkspaceView: View {
                     Button("一覧を再試行") { Task { await model.load(reset: true) } }
                 }.padding(.horizontal)
             }
-            TextbookReaderView(dataDirectory: dataDirectory, generated: model.selected)
-                .id(model.selectionIdentity)
+            if sharing.isReading { ProgressView("教材ファイルを準備中") }
+            if let message = sharing.catalogFailure {
+                HStack {
+                    Text(message).font(.caption)
+                    Button("取り込み一覧を再読み込み") { Task { await sharing.load(reset: true) } }
+                }.padding(.horizontal)
+            }
+            if let message = sharing.message {
+                HStack {
+                    Text(message).font(.caption)
+                    Button("閉じる") { sharing.message = nil }
+                }.padding(.horizontal)
+            }
+            TextbookReaderView(dataDirectory: dataDirectory, generated: model.selected, shared: selectedShared)
+                .id(selectedShared.map { "shared-" + $0.record.digest } ?? model.selectionIdentity)
         }
-        .task { account.restore(); await model.load(reset: true) }
+        .task { account.restore(); await model.load(reset: true); await sharing.load(reset: true) }
         .onChange(of: scenePhase) { _, phase in if phase == .active { Task { await account.refresh() } } }
         .onChange(of: generation.phase) { _, phase in if phase == .failed || phase == .completed { Task { await account.refresh() } } }
         .sheet(isPresented: $showsComposer) {
@@ -99,11 +146,29 @@ struct TextbookWorkspaceView: View {
                 return await account.prepareForGeneration()
             }) { record in
                 model.selected = record
+                selectedShared = nil
                 showsComposer = false
                 Task { await model.load(reset: true) }
             }
         }
         .sheet(isPresented: $showsAccount) { NativeAccountView(model: account) }
+        .fileImporter(isPresented: $showsImporter, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url):
+                Task {
+                    do { transfer = TextbookTransferPresentation(archive: try await sharing.read(url), importing: true) }
+                    catch { sharing.message = error.localizedDescription }
+                }
+            case .failure(let error):
+                if (error as NSError).code != NSUserCancelledError { sharing.message = error.localizedDescription }
+            }
+        }
+        .sheet(item: $transfer) { presentation in
+            TextbookTransferView(presentation: presentation) { archive in
+                try await sharing.importArchive(archive)
+                selectedShared = archive; model.selected = nil
+            }
+        }
     }
 }
 

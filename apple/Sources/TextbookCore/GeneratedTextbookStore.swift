@@ -150,20 +150,32 @@ public actor GeneratedTextbookStore: GeneratedTextbookStoring {
     public func save(_ record: GeneratedTextbookRecord, expectedPreviousVersion: Int) throws {
         guard expectedPreviousVersion >= 0, expectedPreviousVersion < Int(Int32.max),
               record.version == expectedPreviousVersion + 1 else { throw GeneratedTextbookStoreError.invalidVersion }
+        try write(record, expectedPreviousVersion: expectedPreviousVersion)
+    }
+
+    // Used only by the separate shared library. A chosen source version may be
+    // imported without inventing earlier versions; normal generation stays contiguous.
+    func importSharedVersion(_ record: GeneratedTextbookRecord) throws {
+        try write(record, expectedPreviousVersion: nil)
+    }
+
+    private func write(_ record: GeneratedTextbookRecord, expectedPreviousVersion: Int?) throws {
         let db = connection.pointer
         try Self.execute(db, "BEGIN IMMEDIATE")
         do {
             if let existing = try self.record(bookID: record.bookID, version: record.version) {
                 guard existing.data == record.data else { throw GeneratedTextbookStoreError.conflictingVersion }
             } else {
-                let latest = try Self.prepare(db, "SELECT COALESCE(MAX(version), 0) FROM textbooks WHERE book_id = ?")
-                defer { sqlite3_finalize(latest) }
-                try Self.bind(record.bookID.uuidString, at: 1, in: latest)
-                guard sqlite3_step(latest) == SQLITE_ROW, sqlite3_column_type(latest, 0) == SQLITE_INTEGER else {
-                    throw GeneratedTextbookStoreError.corrupted
-                }
-                guard sqlite3_column_int64(latest, 0) == Int64(expectedPreviousVersion) else {
-                    throw GeneratedTextbookStoreError.conflictingVersion
+                if let expectedPreviousVersion {
+                    let latest = try Self.prepare(db, "SELECT COALESCE(MAX(version), 0) FROM textbooks WHERE book_id = ?")
+                    defer { sqlite3_finalize(latest) }
+                    try Self.bind(record.bookID.uuidString, at: 1, in: latest)
+                    guard sqlite3_step(latest) == SQLITE_ROW, sqlite3_column_type(latest, 0) == SQLITE_INTEGER else {
+                        throw GeneratedTextbookStoreError.corrupted
+                    }
+                    guard sqlite3_column_int64(latest, 0) == Int64(expectedPreviousVersion) else {
+                        throw GeneratedTextbookStoreError.conflictingVersion
+                    }
                 }
                 let insert = try Self.prepare(db, "INSERT INTO textbooks(book_id, version, payload, digest) VALUES (?, ?, ?, ?)")
                 defer { sqlite3_finalize(insert) }

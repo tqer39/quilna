@@ -67,6 +67,31 @@ Automated regressions include cancellation-ignoring generation/review, HTTP vali
 Dedicated synthetic hosts also completed the actual local HTTP generation → review → save → reading → answer-storage path on macOS and iOS Simulator.
 Real URLSession checks rejected a redirect without contacting its target and stopped an oversized chunked response; a cancelled Mac request later completed on the synthetic server without adding a device textbook. Live provider sending, billing, physical-device validation and model-quality evaluation have not been performed.
 
+## Share a textbook file
+
+In the textbook tab, use the share icon's “選択した教材を書き出す” (Export selected textbook)
+or “教材ファイルを取り込む” (Import textbook file). Export supports created and imported textbooks.
+The preview freezes the selected version and shows its content, learning goal, source excerpts/URLs and reported review metadata.
+Choose a destination only after reviewing it. Import likewise previews the validated file before the explicit save action.
+Cancelling that preview does not import a textbook. No account or hosted sharing link is required.
+
+The version-1 JSON envelope preserves the exact immutable source/request/draft/review record and original UUID/version.
+It never reads account/session storage or answer history. Personal data written into the selected textbook content itself
+is still content: check the excerpts, URLs and learning goal before giving the file to someone else.
+Unknown fields and duplicate JSON keys are refused at every record layer, rather than exporting hidden extra data.
+Unsupported formats, invalid source/review references, files over 540,000 bytes, symlinks and files that are not regular files are refused.
+Read access to a chosen external file is scoped to the bounded read.
+
+Imports use a separate `shared-textbooks.sqlite` library and a learning identity derived from the complete record.
+A chosen version such as v7 can be imported without fabricating v1–v6. Reimporting identical bytes is idempotent;
+different content under the same original UUID/version is refused without overwriting the existing import.
+Locally generated textbooks and the recipient's existing answers are untouched. Exporting an imported textbook retains its original record.
+The reader labels imported review metadata as a report from the sender, not a new review performed on this device or proof of correctness.
+
+On iOS, the app's Documents folder is available in Files for user-selected textbook files.
+Library databases and answers remain in Application Support; authentication uses its existing secure store.
+This is file exchange, not automatic synchronization, publishing, collaborative editing or grade sharing.
+
 ## Information collection and translation
 
 Open “フィードを管理” (Manage feeds) to add URLs, inspect feed status, retry, or unsubscribe.

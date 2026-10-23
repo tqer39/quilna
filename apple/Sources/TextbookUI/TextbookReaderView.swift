@@ -101,10 +101,12 @@ final class ReaderModel: ObservableObject {
 public struct TextbookReaderView: View {
     @StateObject private var model: ReaderModel
     private let generated: GeneratedTextbookRecord?
+    private let isShared: Bool
 
-    public init(dataDirectory: URL? = nil, generated: GeneratedTextbookRecord? = nil) {
-        self.generated = generated
-        _model = StateObject(wrappedValue: ReaderModel(dataDirectory: dataDirectory, book: generated?.textbook ?? .introductory))
+    public init(dataDirectory: URL? = nil, generated: GeneratedTextbookRecord? = nil, shared: SharedTextbookArchive? = nil) {
+        self.generated = shared?.record ?? generated
+        self.isShared = shared != nil
+        _model = StateObject(wrappedValue: ReaderModel(dataDirectory: dataDirectory, book: shared?.textbook ?? generated?.textbook ?? .introductory))
     }
 
     public var body: some View {
@@ -154,9 +156,9 @@ public struct TextbookReaderView: View {
 
     private var status: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(generated == nil ? "オフラインで学べる固定教材" : "出典と検証結果を保存した教材")
+            Text(isShared ? "取り込んだ教材" : generated == nil ? "オフラインで学べる固定教材" : "出典と検証結果を保存した教材")
                 .font(.subheadline.bold())
-            Text(generated == nil ? "固定教材と回答履歴はオフラインで利用できます。クラウド同期は未接続です。" : "保存した版をオフラインで読めます。独立検証は正しさを保証するものではなく、出典も照合してください。")
+            Text(isShared ? "共有元の検証記録を含みます。この端末で再検証したものではありません。学習履歴はあなたの端末に別に保存します。" : generated == nil ? "固定教材と回答履歴はオフラインで利用できます。クラウド同期は未接続です。" : "保存した版をオフラインで読めます。独立検証は正しさを保証するものではなく、出典も照合してください。")
                 .font(.footnote)
             Text("教材 v\(model.book.version) ・\(model.book.sections.count)節" + (generated == nil ? " ・目安5〜10分" : ""))
                 .font(.caption)
