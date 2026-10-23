@@ -2,6 +2,20 @@
 
 [English](dependency-audit.md) | [日本語](dependency-audit.ja.md)
 
+## Current status (2026-10-24)
+
+The [braces advisory GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)
+was withdrawn on 2026-10-23 at 12:53:02 UTC because GitHub classifies it as not practically exploitable.
+The full `mise exec -- npm audit --json` now exits 0 with zero findings at every severity, including development dependencies.
+The npm registry still reports braces 3.0.3 as latest. The zero-finding result reflects the advisory withdrawal;
+no package, lockfile, audit exclusion, or downgrade changed during this check.
+Keep the fixed repository-owned lint patterns and existing CI isolation/timeouts.
+This is a local audit of the current lockfile; default-branch dependency updates and their alerts remain separately tracked in [Issue #16](https://github.com/tqer39/adaptive-textbook/issues/16).
+
+The earlier findings and validation below are retained with their original dates.
+
+## Earlier audit
+
 Rechecked on 2026-10-10 on the CAA prototype branch `prototype/caa-section`.
 `npm audit` covered all dependencies. No audit exclusions were configured.
 
@@ -43,7 +57,7 @@ The issue requires conditions such as rendering a malicious formula and insertin
 Updating to the fixed 0.18.2 resolved all three findings along this path.
 The [official advisory](https://github.com/advisories/GHSA-238p-pmpm-9mq7) was reviewed.
 
-## Remaining findings without an available fix (high)
+## Historical findings without an available fix (high)
 
 Dependency paths:
 

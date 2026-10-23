@@ -2,6 +2,20 @@
 
 [English](dependency-audit.md) | [日本語](dependency-audit.ja.md)
 
+## 現在の状態（2026-10-24）
+
+[bracesの勧告GHSA-vfj7-8cjw-p6xm](https://github.com/advisories/GHSA-vfj7-8cjw-p6xm)は、
+実用上悪用可能な脆弱性ではないというGitHubの判断で、2026-10-23 12:53:02 UTCに撤回されました。
+全依存を対象とする`mise exec -- npm audit --json`は終了コード0で、開発依存を含むすべての重大度が0件です。
+npm registryの最新版は引き続きbraces 3.0.3です。指摘が0件になったのは勧告の撤回によるもので、
+今回の確認ではパッケージ・lockfile・監査除外・ダウングレードを変更していません。
+リポジトリで固定したlintパターンと、既存CIの分離・時間制限を維持します。
+現在のlockfileに対するローカル監査です。既定ブランチの依存更新と警告は[Issue #16](https://github.com/tqer39/adaptive-textbook/issues/16)で別に追跡します。
+
+以下の過去の指摘と検証結果は、元の日付を付けて保持します。
+
+## 過去の監査
+
 2026-10-10、CAA 試作 branch `prototype/caa-section` で再確認しました。
 全依存を対象に `npm audit` を実行しています。監査除外は設定していません。
 
@@ -43,7 +57,7 @@ trust 制限などを変える問題です。KaTeX 自体が汚染を発生さ�
 修正版 0.18.2 へ更新して、この経路の計 3 件を解消しました。
 [公式 advisory](https://github.com/advisories/GHSA-238p-pmpm-9mq7)を確認しました。
 
-## 修正版がない残件（high）
+## 当時は修正版がなかった指摘（high）
 
 経路は次のとおりです。
 

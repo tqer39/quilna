@@ -80,8 +80,9 @@ The following were run locally in Chromium on macOS arm64:
 
 Follow-up investigation and limited fixes for the audit of all dependencies are recorded in the
 [dependency audit record](dependency-audit.md).
-After the fixes, 5 high-severity findings remain, with a single root cause in braces.
-Production dependencies have 0 findings. No audit exclusions were applied.
+At that check, 5 high-severity findings remained after the fixes, with a single root cause in braces.
+Production dependencies had 0 findings. No audit exclusions were applied.
+The audit record also documents the advisory withdrawal and zero-finding full audit on 2026-10-24.
 
 Physical smartphones, Safari, Firefox, Windows, Linux, and screen readers have not been verified.
 Google authentication, generation, cloud exercises, and measured costs are not implemented and are outside this verification.

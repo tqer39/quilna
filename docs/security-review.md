@@ -45,9 +45,9 @@ Real billing paths are currently disabled because only test adapters are accepte
 This ledger is not a Cloudflare-wide billing cutoff. Shared free quotas, actual CPU use, exchange rates, costs, and abuse controls
 need separate confirmation before a real connection; an operational guarantee of JPY 500 per month cannot be given.
 
-The dependency audit found 0 runtime vulnerabilities and 5 high-severity findings across all dependencies. A development glob DoS in braces remains unresolved.
+The 2026-10-17 dependency audit found 0 runtime vulnerabilities and 5 high-severity findings across all dependencies, reporting the development braces glob advisory.
 Execution uses fixed lint patterns, CI timeouts, contents-read-only permissions, and no Secrets. No audit exclusion or forced downgrade was applied.
-See the [audit details](dependency-audit.md).
+The [audit details](dependency-audit.md) also record the advisory withdrawal and zero-finding full audit on 2026-10-24.
 
 lint/typecheck/build, 33 unit tests, 32 server tests, and 28 Workers tests were run.
 They include forged signatures, CSRF, separation between users, ciphertext tampering, restart, deletion, budget concurrency, and retention of unknown reservations.

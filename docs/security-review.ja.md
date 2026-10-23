@@ -45,9 +45,9 @@ AI生成JS/MDX/evalは実行しません。制限MarkdownはDOM textContentで�
 この台帳はCloudflare全体の課金停止機能ではありません。共有無料枠・実CPU・為替・費用・abuse対策は
 実接続前に別途確認が必要で、月500円の実運用保証はできません。
 
-依存監査はruntime 0件、全依存high 5件です。bracesの開発用glob DoSが未修正で残っています。
+2026-10-17の依存監査はruntime 0件、全依存high 5件で、bracesの開発用globに関する勧告を報告しました。
 固定lint pattern・CI timeout・contents readのみ・Secretなしで実行し、監査除外やforce downgradeはしていません。
-[監査の詳細](dependency-audit.ja.md)を参照してください。
+[監査の詳細](dependency-audit.ja.md)に、2026-10-24に確認した勧告の撤回・全依存監査0件も記録しています。
 
 lint/typecheck/build、単体33件、server32件、Workers28件を実行しました。
 署名偽造/CSRF/他者分離/暗号文改変/再起動/削除/予算競合・unknown保持を含みます。

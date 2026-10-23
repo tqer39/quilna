@@ -144,8 +144,8 @@ Windows/Linux実機、電源断、本番backup/PITR、課金時の運用上界�
 Workers dev dependenciesはnpmのrepo内共通依存（Wrangler/Miniflare/esbuild）です。global installはしません。
 今回のWranglerが依存するMiniflare 5 alphaと同版を使い、公式packageの互換変換APIで試験しています。
 lockfileを保存しました。実機確認はMac Studioのみで、native workerdのOS/architecture制約は別途確認が必要です。
-既存markdownlint系のhigh 5件は継続しています。修正版のbracesは未公開で、監査除外やforce downgradeはしません。
-[既存の監査記録](dependency-audit.ja.md)に該当経路と影響範囲を記録しています。
+2026-10-11の確認ではmarkdownlint系のhigh 5件が残りました。修正版のbracesは未公開で、監査除外やforce downgradeはしていません。
+[監査記録](dependency-audit.ja.md)に当時の経路と、2026-10-24に確認した勧告の撤回・全依存監査0件を記録しています。
 
 公式資料（2026-10-11確認）：
 

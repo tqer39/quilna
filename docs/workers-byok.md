@@ -143,8 +143,8 @@ Physical Windows/Linux machines, power loss, production backups/PITR, and operat
 Workers development dependencies are shared repository-local npm dependencies (Wrangler/Miniflare/esbuild), with no global install.
 Tests use the same Miniflare 5 alpha version required by this Wrangler version and the official package's compatibility conversion API.
 The lockfile is saved. Hardware testing was limited to Mac Studio; native workerd OS/architecture constraints need separate confirmation.
-The existing five high-severity markdownlint-related findings remain. A fixed braces release was not available; no audit exclusions or forced downgrades were applied.
-The [existing audit record](dependency-audit.md) documents affected paths and scope.
+At the 2026-10-11 check, five high-severity markdownlint-related findings remained. A fixed braces release was not available; no audit exclusions or forced downgrades were applied.
+The [audit record](dependency-audit.md) preserves those paths and records the advisory withdrawal and zero-finding full audit on 2026-10-24.
 
 Official references (checked 2026-10-11):
 
