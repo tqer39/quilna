@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { build } from "esbuild";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { encode } from "../../workers/crypto.mjs";
 async function bundle(entry) {
   return (
@@ -22,6 +22,38 @@ async function bundle(entry) {
   ).outputFiles[0].text;
 }
 const origin = "http://app.test";
+const nativeWire = JSON.parse(
+  await readFile(
+    new URL("../fixtures/native-textbook-v1.json", import.meta.url),
+    "utf8",
+  ),
+);
+const hashBytes = (data) => createHash("sha256").update(data).digest("hex");
+function bookInput(goal) {
+  let requestData = nativeWire.requestData;
+  const value = JSON.parse(Buffer.from(requestData, "base64"));
+  if (goal) {
+    value.learningGoal = goal;
+    value.id = randomUUID();
+    requestData = Buffer.from(JSON.stringify(value)).toString("base64");
+  }
+  return {
+    requestId: value.id,
+    purpose: "book-addition",
+    modelId: "openai-luna-candidate",
+    requestData,
+    requestDigest: hashBytes(Buffer.from(requestData, "base64")),
+  };
+}
+const reviewInput = (input, candidate) => ({
+  ...input,
+  requestId: randomUUID(),
+  purpose: "evidence-check",
+  modelId: "anthropic-haiku-candidate",
+  generationRequestId: input.requestId,
+  candidateData: candidate.data,
+  draftDigest: candidate.draftDigest,
+});
 const ring = () =>
   JSON.stringify({
     active: "test-v1",
@@ -57,18 +89,20 @@ async function fixture(
   });
   const api = async (
     path,
-    { user = "test-a", method = "GET", body, csrf, headers = {} } = {},
+    { user = "test-a", method = "GET", body, rawBody, csrf, headers = {} } = {},
   ) => {
     const response = await mf.dispatchFetch(origin + path, {
       method,
       headers: {
         Origin: origin,
         "X-Test-Principal": user,
-        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...(body || rawBody !== undefined
+          ? { "Content-Type": "application/json" }
+          : {}),
         ...(csrf ? { "X-CSRF-Token": csrf } : {}),
         ...headers,
       },
-      body: body ? JSON.stringify(body) : undefined,
+      body: rawBody ?? (body ? JSON.stringify(body) : undefined),
     });
     const value = await response.json();
     return { status: response.status, value, headers: response.headers };
@@ -468,4 +502,329 @@ test("same-origin browser GET without Origin works only with Fetch Metadata; cro
     403,
   );
   assert.equal(delegated, 1);
+});
+
+async function bookFixture(t, entry = "tests/workers/textbook-entry.mjs") {
+  const f = await fixture(t, entry);
+  const csrf = (await f.api("/api/session")).value.csrfToken;
+  for (const [provider, model] of [
+    ["openai", "gpt-6-luna"],
+    ["anthropic", "claude-haiku-5-5"],
+  ])
+    assert.equal(
+      (
+        await f.api(`/api/credentials/${provider}`, {
+          method: "POST",
+          body: { ...command(), model },
+          csrf,
+        })
+      ).status,
+      200,
+    );
+  return { ...f, csrf };
+}
+
+test("whole books preserve Swift bytes and distinct host identities in actual SQLite workerd, including restart/replay", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput();
+  const generated = await f.api("/api/textbooks/generate", {
+    method: "POST",
+    body: input,
+    csrf: f.csrf,
+  });
+  assert.equal(generated.status, 200);
+  assert.equal(generated.value.status, "complete");
+  const candidate = generated.value.draft;
+  assert.equal(candidate.data, nativeWire.draftData);
+  assert.equal(candidate.requestDigest, nativeWire.requestDigest);
+  assert.equal(candidate.draftDigest, nativeWire.draftDigest);
+  const review = reviewInput(input, candidate);
+  const checked = await f.api("/api/textbooks/review", {
+    method: "POST",
+    body: review,
+    csrf: f.csrf,
+  });
+  assert.equal(checked.value.status, "complete");
+  assert.equal(checked.value.draft.kind, "textbook-review");
+  assert.deepEqual(
+    checked.value.draft.generatorInvocation,
+    candidate.invocation,
+  );
+  assert.notEqual(checked.value.draft.invocation.id, candidate.invocation.id);
+  const spent = (await f.api("/api/budget")).value.spentMilliYen;
+  await f.restart();
+  assert.deepEqual(
+    (
+      await f.api("/api/textbooks/generate", {
+        method: "POST",
+        body: input,
+        csrf: f.csrf,
+      })
+    ).value,
+    generated.value,
+  );
+  assert.deepEqual(
+    (
+      await f.api("/api/textbooks/review", {
+        method: "POST",
+        body: review,
+        csrf: f.csrf,
+      })
+    ).value,
+    checked.value,
+  );
+  assert.equal((await f.api("/api/budget")).value.spentMilliYen, spent);
+  assert.equal(generated.headers.get("cache-control"), "no-store");
+  assert.equal(f.outbound(), 0);
+});
+
+test("whole-book reviews cannot use another owner's candidate and share the owner's CAA/provider budget", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput();
+  const bCsrf = (await f.api("/api/session", { user: "test-b" })).value
+    .csrfToken;
+  await f.api("/api/credentials/anthropic", {
+    user: "test-b",
+    method: "POST",
+    body: { ...command(), model: "claude-haiku-5-5" },
+    csrf: bCsrf,
+  });
+  const generated = (
+    await f.api("/api/textbooks/generate", {
+      method: "POST",
+      body: input,
+      csrf: f.csrf,
+    })
+  ).value;
+  assert.equal(generated.status, "complete");
+  const review = reviewInput(input, generated.draft);
+  const otherOwner = await f.api("/api/textbooks/review", {
+    user: "test-b",
+    method: "POST",
+    body: review,
+    csrf: bCsrf,
+  });
+  assert.equal(otherOwner.status, 409);
+  assert.equal(otherOwner.value.draft, undefined);
+  assert.equal(
+    (await f.api("/api/budget", { user: "test-b" })).value.spentMilliYen,
+    0,
+  );
+  assert.equal(
+    (await f.api("/api/budget", { user: "test-b" })).value.heldMilliYen,
+    0,
+  );
+  assert.equal(
+    (
+      await f.api("/api/textbooks/review", {
+        method: "POST",
+        body: review,
+        csrf: f.csrf,
+      })
+    ).value.status,
+    "complete",
+  );
+  assert.equal(
+    (
+      await f.api("/api/proposals", {
+        method: "POST",
+        body: proposal("anthropic-haiku-candidate"),
+        csrf: f.csrf,
+      })
+    ).value.status,
+    "budget-exhausted",
+  );
+  assert.equal(
+    (
+      await f.api("/api/textbooks/generate", {
+        user: "test-b",
+        method: "POST",
+        body: { ...input, modelId: "anthropic-haiku-candidate" },
+        csrf: bCsrf,
+      })
+    ).value.status,
+    "complete",
+  );
+  assert.equal(f.outbound(), 0);
+});
+
+test("whole-book HTTP guards reject CSRF, origin, owner extras, altered candidates and duplicate keys before spending", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput();
+  const post = (extra) =>
+    f.api("/api/textbooks/generate", {
+      method: "POST",
+      body: input,
+      csrf: f.csrf,
+      ...extra,
+    });
+  assert.equal((await post({ csrf: "bad" })).status, 403);
+  assert.equal((await post({ user: "unknown" })).status, 401);
+  assert.equal(
+    (await post({ headers: { Origin: "https://evil.test" } })).status,
+    403,
+  );
+  assert.equal(
+    (await post({ body: { ...input, owner: "test-b" } })).status,
+    409,
+  );
+  assert.equal(
+    (await post({ body: { ...input, purpose: "evidence-check" } })).status,
+    400,
+  );
+  const duplicate = JSON.stringify(input).replace(
+    '"purpose":',
+    '"purpose":"evidence-check","purpose":',
+  );
+  assert.equal((await post({ rawBody: duplicate })).status, 503);
+  assert.equal((await post({ rawBody: new Uint8Array([0xff]) })).status, 503);
+  assert.equal(
+    (await post({ rawBody: JSON.stringify({ padding: "x".repeat(196000) }) }))
+      .status,
+    503,
+  );
+  assert.equal((await f.api("/api/budget")).value.spentMilliYen, 0);
+  assert.equal((await f.api("/api/budget")).value.heldMilliYen, 0);
+  const candidate = (await post()).value.draft;
+  const changed = JSON.parse(Buffer.from(candidate.data, "base64"));
+  changed.title += " changed";
+  const data = Buffer.from(JSON.stringify(changed));
+  const altered = {
+    ...reviewInput(input, candidate),
+    candidateData: data.toString("base64"),
+    draftDigest: hashBytes(data),
+  };
+  const spent = (await f.api("/api/budget")).value.spentMilliYen;
+  assert.equal(
+    (
+      await f.api("/api/textbooks/review", {
+        method: "POST",
+        body: altered,
+        csrf: f.csrf,
+      })
+    ).status,
+    409,
+  );
+  assert.equal((await f.api("/api/budget")).value.spentMilliYen, spent);
+  assert.equal(f.outbound(), 0);
+});
+
+test("whole-book limits allow a candidate/review beyond CAA response/body limits without relaxing CAA", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput("LARGE-MOCK");
+  const generated = await f.api("/api/textbooks/generate", {
+    method: "POST",
+    body: input,
+    csrf: f.csrf,
+  });
+  assert.equal(generated.value.status, "complete");
+  assert.ok(Buffer.byteLength(JSON.stringify(generated.value)) > 20000);
+  assert.ok(Buffer.byteLength(JSON.stringify(generated.value)) <= 192000);
+  const review = reviewInput(input, generated.value.draft);
+  assert.ok(Buffer.byteLength(JSON.stringify(review)) > 32768);
+  assert.ok(Buffer.byteLength(JSON.stringify(review)) < 196000);
+  const checked = await f.api("/api/textbooks/review", {
+    method: "POST",
+    body: review,
+    csrf: f.csrf,
+  });
+  assert.equal(checked.value.status, "complete");
+  assert.equal(
+    (
+      await f.api("/api/proposals", {
+        method: "POST",
+        body: {
+          ...proposal("openai-luna-candidate"),
+          padding: "x".repeat(33000),
+        },
+        csrf: f.csrf,
+      })
+    ).status,
+    503,
+  );
+  assert.equal(f.outbound(), 0);
+});
+
+test("negative whole-book review records known cost but cannot produce an accepted envelope", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput("REJECT-MOCK");
+  const candidate = (
+    await f.api("/api/textbooks/generate", {
+      method: "POST",
+      body: input,
+      csrf: f.csrf,
+    })
+  ).value.draft;
+  const before = (await f.api("/api/budget")).value.spentMilliYen;
+  const result = await f.api("/api/textbooks/review", {
+    method: "POST",
+    body: reviewInput(input, candidate),
+    csrf: f.csrf,
+  });
+  assert.equal(result.value.status, "rejected");
+  assert.equal(result.value.draft, null);
+  assert.ok((await f.api("/api/budget")).value.spentMilliYen > before);
+  assert.equal(f.outbound(), 0);
+});
+
+test("unknown whole-book execution keeps a shared hold after key deletion/re-registration and workerd restart", async (t) => {
+  const f = await bookFixture(t),
+    input = bookInput("WAIT-MOCK");
+  const result = await f.api("/api/textbooks/generate", {
+    method: "POST",
+    body: input,
+    csrf: f.csrf,
+  });
+  assert.equal(result.value.status, "unknown");
+  const held = (await f.api("/api/budget")).value.heldMilliYen;
+  assert.ok(held > 0);
+  await f.api("/api/credentials/openai", {
+    method: "DELETE",
+    body: { requestId: randomUUID(), expectedRevision: 1 },
+    csrf: f.csrf,
+  });
+  await f.api("/api/credentials/openai", {
+    method: "POST",
+    body: command(2),
+    csrf: f.csrf,
+  });
+  await f.restart();
+  assert.equal((await f.api("/api/budget")).value.heldMilliYen, held);
+  assert.equal(
+    (
+      await f.api("/api/proposals", {
+        method: "POST",
+        body: proposal("anthropic-haiku-candidate"),
+        csrf: f.csrf,
+      })
+    ).value.status,
+    "busy",
+  );
+  assert.equal(
+    (
+      await f.api("/api/textbooks/generate", {
+        method: "POST",
+        body: input,
+        csrf: f.csrf,
+      })
+    ).value.status,
+    "unknown",
+  );
+  assert.equal(f.outbound(), 0);
+});
+
+test("CAA-only generation configuration cannot activate a whole-book adapter", async (t) => {
+  const f = await bookFixture(t, "tests/workers/fixture-entry.mjs");
+  assert.equal(
+    (
+      await f.api("/api/textbooks/generate", {
+        method: "POST",
+        body: bookInput(),
+        csrf: f.csrf,
+      })
+    ).value.status,
+    "unconnected",
+  );
+  assert.equal((await f.api("/api/budget")).value.heldMilliYen, 0);
+  assert.equal(f.outbound(), 0);
 });

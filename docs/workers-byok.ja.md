@@ -56,6 +56,8 @@ APIにuserId/ownerを渡しても所有者を変更できません。DOは内部
 | POST /api/credentials/{provider}/check | 承認した公開CAA確認文を共通予算経路で確認 |
 | GET /api/budget | 当人のspent/heldと500000 milli-yen上限 |
 | POST /api/proposals | 当人のcredentialを予約後に解決し、教材案を検証 |
+| POST /api/textbooks/generate | 固定した出典のバイト列から教材全体を生成 |
+| POST /api/textbooks/review | 当人に発行した正確な候補を独立に検証 |
 
 providerはopenai/anthropicのみ。登録/置換はrequestId(UUID)、expectedRevision、model、keyを受けます。
 削除はrequestIdとexpectedRevisionのみ。モデル選択はさらにmodelを受け、keyを受けません。
@@ -69,6 +71,29 @@ src/credential-client.tsも型付きで準備しました。sessionの許可が�
 同origin・redirect拒否・retryなし・metadata検証・キー非保存の契約です。
 実sessionの保存metadata表示に接続しました。変更入力はまだ無効で、別の模擬UIはメモリ内操作だけです。
 本番handlerのcredentialsEnabledはfalse、generationは未登録で、テスト成功を実接続成功とは表示しません。
+
+## 教材全体の経路
+
+教材の2つの経路は、Better Authで確認した主体・厳密なOrigin検査・セッションのCSRFトークン・変更操作の頻度制限を使います。
+暗号化された資格情報の有効な版と、当人の既存のSQLite予算台帳も共有します。
+用途はそれぞれ`book-addition`と`evidence-check`で、経路と用途が一致しなければ送信前に拒否します。
+共通の[教材全体の契約](generation-connection.ja.md#ネイティブ教材全体のローカル契約)でSwiftの正確な依頼・候補のバイト列を維持し、ハッシュと出典の根拠を検査します。
+検証できるのは、同じ利用者の台帳で生成が完了した候補だけです。
+NodeとWorkersは、[Web CryptoのSHA-256](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/)・型付きバイト列・正規のbase64を使う同じ契約を共有します。Node互換モードや別スキーマは不要です。
+
+教材の依頼本文は196,000バイト、応答は192,000バイト、内部コマンドの外枠は200,000バイトに制限します。
+既存のCAA・資格情報の依頼は、外部入力32,768バイトと出力20,000バイトの上限を維持します。
+JSON本文の重複キーと不正なUTF-8を拒否します。余分な所有者や履歴の項目で、確認済みの主体を上書きできません。
+生成・独立検証・CAAの教材案・接続確認は、すべて同じ利用者・プロバイダーの予算と実行中の予約を使います。
+結果不明の実行は、キーの削除・再登録と再起動をまたいで予約を保持します。否定的な検証で教材を採用しない場合も、確認済みの使用量は費用として記録します。
+
+教材全体のテスト用アダプターは、CAA用factoryとは別の信頼したホスト設定、`test-only`の明示、`textbook-v1`の契約が必要です。
+`prepared`の設定では予約・復号できず、CAAだけの設定では教材全体の送信を有効にできません。
+本番は生成設定を登録せず、認証済みの本人に対しても`credentialsEnabled=false`を維持します。環境変数やヘッダーの有効化フラグは無視します。
+テストでは実際のBetter Authコードと、オフラインのGoogle応答・使い捨てのキー・合成教材応答を、実workerdとSQLiteで組み合わせます。
+ログアウト後の拒否・他人の候補の拒否・再起動と再取得・大きい教材の外枠・共通予算・否定的な判定・結果不明を検証します。実モデルの品質や本番への公開を証明するものではありません。
+ネイティブのログイン・セッション引き渡し、承認を得たプロバイダー・アカウント・費用・保存条件の設定と実送信の有効化は未完了です。
+現在のループバック限定のネイティブクライアントは、この認証付きの遠隔経路には接続できません。
 
 ## 暗号化と永続化
 

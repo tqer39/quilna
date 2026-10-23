@@ -146,7 +146,8 @@ Server code, key names, and ledgers are excluded from the frontend bundle.
 Issue #7 adds `/textbooks/generate` and `/textbooks/review` to the loopback-only server started by `npm run server:off`.
 Normal startup still returns `unconnected`; live transports, secrets and model approvals are not installed.
 These routes use the existing exact Host/Origin checks, random session CSRF token, JSON-only input and body limits.
-They are local development boundaries, not native login or a remotely deployed product API. The authenticated Workers routes still handle the existing CAA contract only.
+They are local development boundaries, not native login or a remotely deployed product API.
+The [authenticated Workers routes](workers-byok.md#whole-textbook-routes) also support this whole-book contract under the existing disabled-by-default authentication/credential gates.
 
 The request envelope contains `requestId`, `purpose`, `requestData` (base64 of the exact Swift JSON), and `requestDigest` (SHA-256 of those bytes).
 Generation uses `book-addition`; review uses `evidence-check` and also requires `generationRequestId`, `candidateData` and `draftDigest`.
@@ -171,7 +172,7 @@ It obtains the local session CSRF token, sends the exact frozen bytes, validates
 It accepts an explicit IPv4 loopback HTTP port only; redirects are refused, response streaming is bounded at 192,000 bytes, and cookies, credential storage and caching are disabled.
 Errors do not trigger automatic retries. HTTP 403 clears the cached token; only a later user retry fetches a fresh session before resubmitting the same operation.
 Device cancellation discards results and closes the transport, while server execution/reservation may continue. Synthetic native Mac/iOS hosts verified generation through answer persistence over real local HTTP.
-Normal application entry points remain disconnected. Product authentication/Workers wiring, approved live-provider activation and content-quality evaluation remain pending.
+Normal native application entry points remain disconnected. Native sign-in/session integration, approved live-provider activation and content-quality evaluation remain pending.
 No live generation or spending is enabled by these changes.
 
 ## Prepared whole-book formats and offline quality cases

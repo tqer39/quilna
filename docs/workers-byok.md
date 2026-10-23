@@ -56,6 +56,8 @@ Verification/generation counts share the same mutation rate limit. Responses use
 | POST /api/credentials/{provider}/check | Check the approved public CAA verification text through the shared budget path |
 | GET /api/budget | The user's spent/held amounts and 500000 milli-yen ceiling |
 | POST /api/proposals | Resolve the user's credential after reservation and validate a lesson proposal |
+| POST /api/textbooks/generate | Generate a whole textbook from frozen source bytes |
+| POST /api/textbooks/review | Independently validate that owner's exact issued candidate |
 
 Only openai/anthropic providers are accepted. Registration/replacement takes requestId(UUID), expectedRevision, model, and key.
 Deletion takes only requestId and expectedRevision. Model selection additionally takes model, but no key.
@@ -69,6 +71,26 @@ src/credential-client.ts also provides a typed client. It sends no key mutation 
 and requires same-origin requests, rejected redirects, no retries, metadata validation, and no key storage.
 It is connected to the real session's stored-metadata display. Mutation inputs remain disabled; the separate mock UI operates only in memory.
 The production handler has credentialsEnabled=false and no generation registration; test success is never displayed as a successful live connection.
+
+## Whole-textbook routes
+
+The two textbook routes reuse the Better Auth principal, exact origin check, session CSRF token, mutation rate limit, encrypted credential lease and the owner's existing SQLite budget ledger.
+Their purposes must be `book-addition` and `evidence-check` respectively; a route/purpose mismatch is rejected before dispatch.
+The shared [whole-book contract](generation-connection.md#native-whole-textbook-local-contract) preserves exact Swift request/candidate bytes, validates hashes and source evidence, and permits review only for a candidate completed in the same owner's ledger.
+Node and Workers use the same contract with [Web Crypto SHA-256](https://developers.cloudflare.com/workers/runtime-apis/web-crypto/), typed bytes and canonical base64; no Node compatibility mode or alternate schema is required.
+
+Textbook request bodies are limited to 196,000 bytes and responses to 192,000 bytes; the internal command envelope is limited to 200,000 bytes.
+Existing CAA/credential requests retain 32,768-byte external input and 20,000-byte output limits.
+All JSON bodies reject duplicate keys and malformed UTF-8. Extra owner/history fields cannot override the verified principal.
+Generation, independent review, CAA proposals and connection checks all consume the same per-owner/provider budget and in-flight hold.
+Unknown execution remains held across key deletion/re-registration and restart. Known usage is charged even when a negative review prevents textbook acceptance.
+
+A whole-book test adapter requires explicit trusted host configuration separate from the CAA factory, a `test-only` marker and the `textbook-v1` contract.
+Prepared configuration cannot reserve/decrypt; CAA-only configuration cannot activate whole-book dispatch.
+Production installs no generation configuration and retains `credentialsEnabled=false`, including for an authenticated owner; environment/header activation flags are ignored.
+Tests combine real Better Auth code with offline Google responses, disposable keys and synthetic textbook results in actual workerd/SQLite.
+They cover logout denial, cross-owner candidate rejection, restart/replay, large book envelopes, shared budgets and negative/unknown outcomes; they do not prove live model quality or production deployment.
+Native sign-in/session handoff, approved provider/account/cost/retention setup and live activation remain incomplete. The current loopback-only native client cannot connect to these remote authenticated routes.
 
 ## Encryption and persistence
 

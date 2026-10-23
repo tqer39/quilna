@@ -4,6 +4,7 @@ import { ledgerSchema } from "../server/ledger-schema.mjs";
 import { GenerationService } from "../server/service.mjs";
 import { registry } from "../server/registry.mjs";
 import { requestSchema } from "../server/contracts.mjs";
+import { textbookContract } from "../server/textbook-contract.mjs";
 const providerSchema = z.enum(["openai", "anthropic"]);
 const principalSchema = z
   .object({
@@ -291,10 +292,28 @@ export class AccountVaultCore {
       return publicSetting({ ...record, checked: true });
     });
   }
-  async propose(owner, input) {
-    const request = requestSchema.parse(input);
+  async textbook(owner, purpose, input) {
+    const request = textbookContract.requestSchema.parse(input);
+    if (request.purpose !== purpose) throw Error("textbook-stage");
+    return this.propose(owner, request, textbookContract);
+  }
+  async propose(owner, input, contract) {
+    const request = (contract?.requestSchema ?? requestSchema).parse(input);
     if (!this.generation) return { status: "unconnected" };
     const configuration = this.generation;
+    // Explicit trusted host configuration only; no environment/request activation.
+    // A CAA adapter cannot implicitly acquire whole-book capability.
+    const format = contract
+      ? configuration.textbooks
+      : {
+          kind: "test-only",
+          makeAdapter: configuration.makeAdapter,
+        };
+    if (
+      format?.kind !== "test-only" ||
+      typeof format.makeAdapter !== "function"
+    )
+      return { status: "unconnected" };
     const model = configuration.registry.find(
       (m) =>
         m.id ===
@@ -325,6 +344,7 @@ export class AccountVaultCore {
     const adapter = {
       kind: "test-only",
       protocol: "provider-v1",
+      ...(contract ? { contract: contract.id } : {}),
       generate: async (payload, options) => {
         // Resolve only after the durable reservation; deletion/rotation invalidates this lease.
         const latest = await this.status(owner, provider);
@@ -340,13 +360,18 @@ export class AccountVaultCore {
           credential.revision,
           this.keyring,
         );
-        return configuration
-          .makeAdapter(provider, secret)
-          .generate(payload, options);
+        const resolved = format.makeAdapter(provider, secret);
+        if (
+          contract &&
+          (resolved.kind !== "test-only" || resolved.contract !== contract.id)
+        )
+          throw Error("adapter-unconfigured");
+        return resolved.generate(payload, options);
       },
     };
     const service = new GenerationService({
       ...configuration,
+      contract,
       ledger,
       adapters: { [provider]: adapter },
       now: this.now,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
-  decodeTextbookRequest,
+  validateTextbookRequestBytes,
   validateTextbookDraft,
 } from "./textbook-contract.mjs";
 import {
@@ -24,10 +24,7 @@ const expectedSchema = object({
 export function prepareQualityCase(entry) {
   const requestData = Buffer.from(JSON.stringify(entry.request));
   const requestDigest = hash(requestData);
-  const request = decodeTextbookRequest({
-    requestData: requestData.toString("base64"),
-    requestDigest,
-  });
+  const request = validateTextbookRequestBytes(requestData);
   const draftData = Buffer.from(JSON.stringify(entry.draft));
   const draft = validateTextbookDraft(draftData, request);
   return textbookFormat.prepare({

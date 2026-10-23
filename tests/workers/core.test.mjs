@@ -258,6 +258,20 @@ const generation = (makeAdapter, extra = {}) => ({
   makeAdapter,
   ...extra,
 });
+test("prepared whole-book configuration cannot reserve or resolve a credential", async () => {
+  let resolved = 0;
+  const f = await fixture({ generation: generation(() => { throw Error("CAA must not run"); }, {
+    textbooks: { kind: "prepared", makeAdapter: () => { resolved++; throw Error("must not resolve"); } },
+  }) });
+  await f.core.mutate(f.owner, "openai", "register", mutation());
+  const result = await f.core.textbook(f.owner, "book-addition", {
+    requestId: randomUUID(), purpose: "book-addition", modelId: registry[0].id,
+    requestData: "e30=", requestDigest: "0".repeat(64),
+  });
+  assert.deepEqual(result, { status: "unconnected" });
+  assert.equal(resolved, 0);
+  assert.equal(f.storage.data.has("budget"), false);
+});
 test("each owner gets 500 yen; that owner's providers share budget; reservations precede key resolution/dispatch", async () => {
   let f;
   let calls = 0;

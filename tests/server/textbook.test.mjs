@@ -358,7 +358,7 @@ test("exact request hash, strict source privacy, raw UTF-8 and canonical stage I
   assert.throws(() =>
     validateTextbookDraft(Buffer.from('{"title":"\\ud800"}'), f.request),
   );
-  assert.throws(() =>
+  await assert.rejects(() =>
     decodeTextbookRequest({
       ...f.input,
       requestData: Buffer.from([0xff]).toString("base64"),
@@ -518,7 +518,7 @@ test("Swift-produced exact request/draft/review bytes round-trip through the ser
   assert.equal(checked.draft.requestDigest, wire.requestDigest);
 });
 
-test("duplicate JSON keys cannot change the meaning of frozen Swift request or draft bytes", () => {
+test("duplicate JSON keys cannot change the meaning of frozen Swift request or draft bytes", async () => {
   const f = fixture();
   const request = encoded(f.request)
     .toString()
@@ -527,7 +527,7 @@ test("duplicate JSON keys cannot change the meaning of frozen Swift request or d
       '"learningGoal":"Different preview","learningGoal":',
     );
   const data = Buffer.from(request);
-  assert.throws(
+  await assert.rejects(
     () =>
       decodeTextbookRequest({
         ...f.input,

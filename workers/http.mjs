@@ -1,5 +1,10 @@
 import { z } from "zod";
 import { hash, bytes } from "./crypto.mjs";
+import { parseTextbookJSON } from "../server/strict-json.mjs";
+const textbookActions = {
+  "textbook-generate": "book-addition",
+  "textbook-review": "evidence-check",
+};
 const principal = z
   .object({
     subject: z.string().min(1).max(300),
@@ -16,7 +21,7 @@ export function json(status, value) {
     },
   });
 }
-export async function readBody(request) {
+export async function readBody(request, maximum = 32768) {
   if (
     request.headers.get("Content-Type") !== "application/json" ||
     !request.body
@@ -31,11 +36,11 @@ export async function readBody(request) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > 32768) throw Error("body-limit");
+      if (size > maximum) throw Error("body-limit");
       text += decoder.decode(value, { stream: true });
     }
     text += decoder.decode();
-    return JSON.parse(text);
+    return parseTextbookJSON(text);
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
@@ -81,6 +86,9 @@ export function createHandler({
       const check = /^\/api\/credentials\/(openai|anthropic)\/check$/.exec(
         url.pathname,
       );
+      const textbook = /^\/api\/textbooks\/(generate|review)$/.exec(
+        url.pathname,
+      );
       if (request.method === "GET" && url.pathname === "/api/session")
         action = "session";
       else if (request.method === "GET" && url.pathname === "/api/budget")
@@ -99,6 +107,8 @@ export function createHandler({
         }[request.method];
       } else if (request.method === "POST" && url.pathname === "/api/proposals")
         action = "propose";
+      else if (request.method === "POST" && textbook)
+        action = "textbook-" + textbook[1];
       if (!action) return json(404, { status: "not-found" });
       const mutating = !["session", "budget", "status"].includes(action);
       if (mutating && !credentialsEnabled)
@@ -106,7 +116,11 @@ export function createHandler({
           status: "credentials-unconfigured",
           realKeyInputEnabled: false,
         });
-      const data = mutating ? await readBody(request) : null;
+      const data = mutating
+        ? await readBody(request, textbookActions[action] ? 196000 : 32768)
+        : null;
+      if (textbookActions[action] && data.purpose !== textbookActions[action])
+        return json(400, { status: "invalid-purpose" });
       return stub.fetch(
         new Request("https://account.internal/command", {
           method: "POST",
@@ -127,7 +141,8 @@ export function createHandler({
 }
 export async function handleAccount(core, request) {
   try {
-    const command = await readBody(request);
+    // The internal envelope adds a bounded verified principal and CSRF metadata.
+    const command = await readBody(request, 200000);
     // Internal binding only. No browser-selected owner or credential handles.
     const owner = await core.authorize(
       command.principal,
@@ -144,6 +159,12 @@ export async function handleAccount(core, request) {
       value = await core.check(owner, command.provider, command.data);
     else if (command.action === "propose")
       value = await core.propose(owner, command.data);
+    else if (Object.hasOwn(textbookActions, command.action))
+      value = await core.textbook(
+        owner,
+        textbookActions[command.action],
+        command.data,
+      );
     else
       value = await core.mutate(
         owner,
@@ -152,7 +173,10 @@ export async function handleAccount(core, request) {
         command.data,
       );
     // Bound responses contain metadata/validated proposal only; never plaintext or ciphertext.
-    if (bytes(JSON.stringify(value)).byteLength > 20000)
+    if (
+      bytes(JSON.stringify(value)).byteLength >
+      (Object.hasOwn(textbookActions, command.action) ? 192000 : 20000)
+    )
       throw Error("response-limit");
     return json(200, value);
   } catch (error) {

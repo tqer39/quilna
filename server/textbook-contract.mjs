@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { textbookEnvelopeSchema } from "./textbook-envelope.mjs";
-import { createHash, randomUUID } from "node:crypto";
+import { utf8, fromBase64, toBase64, sha256 } from "./textbook-bytes.mjs";
 
 import {
   uuid,
@@ -15,7 +15,6 @@ import { parseTextbookJSON } from "./strict-json.mjs";
 export { parseTextbookJSON } from "./strict-json.mjs";
 export { reviewCriteria } from "./textbook-schema.mjs";
 
-const hash = (data) => createHash("sha256").update(data).digest("hex");
 const nullable = (schema) => schema.nullish();
 const sourceSchema = object({
   id: uuid,
@@ -62,9 +61,13 @@ const base64 = (maximum) =>
   z
     .string()
     .max(Math.ceil(maximum / 3) * 4)
-    .refine(
-      (s) => s.length > 0 && Buffer.from(s, "base64").toString("base64") === s,
-    );
+    .refine((s) => {
+      try {
+        return s.length > 0 && fromBase64(s).length > 0;
+      } catch {
+        return false;
+      }
+    });
 export const textbookRequestSchema = object({
   requestId: uuid.transform((s) => s.toLowerCase()),
   purpose: z.enum(["book-addition", "evidence-check"]),
@@ -85,10 +88,7 @@ function decode(data, maximum, schema) {
     parseTextbookJSON(new TextDecoder("utf-8", { fatal: true }).decode(data)),
   );
 }
-export function decodeTextbookRequest(input) {
-  const data = Buffer.from(input.requestData, "base64");
-  if (hash(data) !== input.requestDigest)
-    throw Error("textbook-request-mismatch");
+export function validateTextbookRequestBytes(data) {
   const request = decode(data, 48000, requestSchema);
   if (
     !unique(request.sources.map((s) => uuidKey(s.id))) ||
@@ -104,6 +104,12 @@ export function decodeTextbookRequest(input) {
       throw Error("textbook-translation-mismatch");
   }
   return request;
+}
+export async function decodeTextbookRequest(input) {
+  const data = fromBase64(input.requestData);
+  if ((await sha256(data)) !== input.requestDigest)
+    throw Error("textbook-request-mismatch");
+  return validateTextbookRequestBytes(data);
 }
 export function validateTextbookDraft(data, request) {
   const draft = decode(data, 96000, draftSchema);
@@ -147,10 +153,7 @@ export function validateTextbookDraft(data, request) {
         const source = request.sources.find(
           (s) => uuidKey(s.id) === uuidKey(ref.sourceID),
         );
-        if (
-          !source ||
-          !Buffer.from(source.excerpt).includes(Buffer.from(ref.quote))
-        )
+        if (!source || !source.excerpt.includes(ref.quote))
           throw Error("textbook-citation");
       }
     }
@@ -189,7 +192,7 @@ export const textbookContract = {
   requestSchema: textbookRequestSchema,
   bodyBytes: 196000,
   async prepare(input, { ledger }) {
-    const request = decodeTextbookRequest(input);
+    const request = await decodeTextbookRequest(input);
     let draft, previous;
     if (input.purpose === "book-addition") {
       if (
@@ -208,8 +211,8 @@ export const textbookContract = {
         uuidKey(input.generationRequestId) !== uuidKey(request.id)
       )
         throw Error("textbook-stage");
-      const candidate = Buffer.from(input.candidateData, "base64");
-      if (hash(candidate) !== input.draftDigest)
+      const candidate = fromBase64(input.candidateData);
+      if ((await sha256(candidate)) !== input.draftDigest)
         throw Error("textbook-draft-mismatch");
       previous = await ledger.transaction((state) =>
         state.records.find((r) => r.requestId === input.generationRequestId),
@@ -248,16 +251,18 @@ export const textbookContract = {
       },
     };
   },
-  validate(raw, prepared, input, model) {
+  async validate(raw, prepared, input, model) {
     if (typeof raw !== "string") throw Error("textbook-output");
     if (
-      Buffer.byteLength(raw) >
+      utf8(raw).byteLength >
       (input.purpose === "book-addition" ? 96000 : 120000)
     )
       throw Error("textbook-output-limit");
-    const data = Buffer.from(raw);
+    const data = utf8(raw);
     const draftDigest =
-      input.purpose === "book-addition" ? hash(data) : input.draftDigest;
+      input.purpose === "book-addition"
+        ? await sha256(data)
+        : input.draftDigest;
     if (input.purpose === "book-addition")
       validateTextbookDraft(data, prepared.request);
     else validateReview(data, input.requestDigest, draftDigest, prepared.draft);
@@ -268,12 +273,12 @@ export const textbookContract = {
           : "textbook-review",
       requestDigest: input.requestDigest,
       draftDigest,
-      data: data.toString("base64"),
+      data: toBase64(data),
       ...(prepared.previous
         ? { generatorInvocation: prepared.previous.draft.invocation }
         : {}),
       invocation: {
-        id: randomUUID(),
+        id: crypto.randomUUID(),
         provider: model.provider,
         model: model.model,
       },

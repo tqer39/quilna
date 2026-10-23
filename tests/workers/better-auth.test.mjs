@@ -520,6 +520,12 @@ test("production rejects missing DB/secret/schema and cannot enable credentials 
     503,
   );
   assert.equal(f.script.includes("X-Test-Principal"), false);
+  const csrf = (await a.api("/api/session")).value.csrfToken;
+  for (const path of ["/api/textbooks/generate", "/api/textbooks/review"]) {
+    const response = await a.api(path, "POST", {}, csrf);
+    assert.equal(response.status, 503);
+    assert.equal(response.value.status, "credentials-unconfigured");
+  }
 });
 
 test("current browser epoch is checked even if an old session row remains; DB failure never falls back to cookies", async (t) => {
@@ -680,4 +686,105 @@ test("private Dev serves no-store reader assets only to the verified owner and b
   await a.api("/api/auth/logout", "POST", {}, csrf);
   assert.ok(!(await a.api("/")).value.includes("PRIVATE-READER-ASSET"));
   assert.equal((await a.api("/assets/app.js")).status, 401);
+});
+
+test("verified Better Auth sessions authorize whole-book generation/review for the issuing owner only and logout revokes access", async (t) => {
+  const f = await fixture(t, {
+    entry: "tests/workers/better-auth-textbook-entry.mjs",
+  });
+  const wire = JSON.parse(
+    await readFile(
+      new URL("../fixtures/native-textbook-v1.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const request = JSON.parse(Buffer.from(wire.requestData, "base64"));
+  const input = {
+    requestId: request.id,
+    purpose: "book-addition",
+    modelId: "openai-luna-candidate",
+    requestData: wire.requestData,
+    requestDigest: wire.requestDigest,
+  };
+  const a = f.browser(),
+    b = f.browser();
+  assert.equal(
+    (await a.api("/api/textbooks/generate", "POST", input, "forged")).status,
+    401,
+  );
+  await a.api(f.callback(await f.start(a), "a"));
+  await b.api(f.callback(await f.start(b), "b"));
+  const aCsrf = (await a.api("/api/session")).value.csrfToken;
+  const bCsrf = (await b.api("/api/session")).value.csrfToken;
+  for (const [provider, model] of [
+    ["openai", "gpt-6-luna"],
+    ["anthropic", "claude-haiku-5-5"],
+  ]) {
+    const command = {
+      requestId: randomUUID(),
+      expectedRevision: 0,
+      model,
+      key: "DUMMY-ONLY-" + randomUUID(),
+    };
+    assert.equal(
+      (await a.api(`/api/credentials/${provider}`, "POST", command, aCsrf))
+        .status,
+      200,
+    );
+    if (provider === "anthropic")
+      assert.equal(
+        (await b.api(`/api/credentials/${provider}`, "POST", command, bCsrf))
+          .status,
+        200,
+      );
+  }
+  assert.equal(
+    (await a.api("/api/textbooks/generate", "POST", input, bCsrf)).status,
+    403,
+  );
+  const generated = await a.api(
+    "/api/textbooks/generate",
+    "POST",
+    input,
+    aCsrf,
+  );
+  assert.equal(generated.value.status, "complete");
+  assert.equal(generated.value.draft.data, wire.draftData);
+  const review = {
+    ...input,
+    requestId: randomUUID(),
+    purpose: "evidence-check",
+    modelId: "anthropic-haiku-candidate",
+    generationRequestId: input.requestId,
+    candidateData: generated.value.draft.data,
+    draftDigest: generated.value.draft.draftDigest,
+  };
+  assert.equal(
+    (await b.api("/api/textbooks/review", "POST", review, bCsrf)).status,
+    409,
+  );
+  const checked = await a.api("/api/textbooks/review", "POST", review, aCsrf);
+  assert.equal(checked.value.status, "complete");
+  assert.deepEqual(
+    checked.value.draft.generatorInvocation,
+    generated.value.draft.invocation,
+  );
+  const authCsrf = (await a.api("/api/auth/status")).value.csrfToken;
+  assert.equal(
+    (await a.api("/api/auth/logout", "POST", {}, authCsrf)).status,
+    200,
+  );
+  assert.equal(
+    (await a.api("/api/textbooks/review", "POST", review, aCsrf)).status,
+    401,
+  );
+  assert.equal((await b.api("/api/budget")).value.spentMilliYen, 0);
+  assert.ok(
+    f.calls.every((call) =>
+      [
+        "https://www.googleapis.com/oauth2/v3/certs",
+        "https://oauth2.googleapis.com/token",
+      ].includes(call.url),
+    ),
+  );
 });

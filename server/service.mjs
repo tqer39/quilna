@@ -230,7 +230,12 @@ export class GenerationService {
         usage = usageSchema.parse(response.usage);
       state = "rejected";
       try {
-        draft = this.contract.validate(response.json, prepared, request, model);
+        draft = await this.contract.validate(
+          response.json,
+          prepared,
+          request,
+          model,
+        );
         state = "complete";
       } catch {
         /* Paid invalid output is still spent. */
