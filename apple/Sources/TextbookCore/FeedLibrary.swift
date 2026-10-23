@@ -385,8 +385,9 @@ public struct URLSessionFeedTransport: FeedHTTPTransport {
     }
 }
 
-private final class BoundedFeedReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+final class BoundedFeedReceiver: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
+    private let rejectRedirects: Bool
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), Error>?
     private var response: HTTPURLResponse?
@@ -395,7 +396,7 @@ private final class BoundedFeedReceiver: NSObject, URLSessionDataDelegate, @unch
     private var task: URLSessionDataTask?
     private var cancelled = false
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, rejectRedirects: Bool = false) { self.limit = limit; self.rejectRedirects = rejectRedirects }
 
     func perform(_ request: URLRequest, in session: URLSession) async throws -> (Data, HTTPURLResponse) {
         try await withTaskCancellationHandler {
@@ -430,7 +431,10 @@ private final class BoundedFeedReceiver: NSObject, URLSessionDataDelegate, @unch
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        if request.url?.scheme?.lowercased() == "http" {
+        if rejectRedirects {
+            lock.withLock { terminalError = URLError(.httpTooManyRedirects) }
+            completionHandler(nil)
+        } else if request.url?.scheme?.lowercased() == "http" {
             lock.withLock { terminalError = FeedError.redirectDowngrade }
             completionHandler(nil)
         } else { completionHandler(request) }

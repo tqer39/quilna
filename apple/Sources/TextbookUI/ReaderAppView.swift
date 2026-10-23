@@ -3,9 +3,11 @@ import TextbookCore
 
 public struct ReaderAppView: View {
     private let dataDirectory: URL?
+    private let localGeneration: LocalTextbookGenerationClient?
 
-    public init(dataDirectory: URL? = nil) {
+    public init(dataDirectory: URL? = nil, localGeneration: LocalTextbookGenerationClient? = nil) {
         self.dataDirectory = dataDirectory
+        self.localGeneration = localGeneration
     }
 
     public var body: some View {
@@ -13,7 +15,7 @@ public struct ReaderAppView: View {
             FeedReaderView(dataDirectory: dataDirectory)
                 .tabItem { Label("情報収集", systemImage: "newspaper") }
                 .accessibilityIdentifier("information-tab")
-            TextbookWorkspaceView(dataDirectory: dataDirectory)
+            TextbookWorkspaceView(dataDirectory: dataDirectory, localGeneration: localGeneration)
                 .tabItem { Label("教科書", systemImage: "book.closed") }
                 .accessibilityIdentifier("textbook-tab")
         }

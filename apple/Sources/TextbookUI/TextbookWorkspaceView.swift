@@ -40,10 +40,13 @@ struct TextbookWorkspaceView: View {
     @StateObject private var generation: TextbookGenerationModel
     @State private var showsComposer = false
 
-    init(dataDirectory: URL?) {
+    init(dataDirectory: URL?, localGeneration: LocalTextbookGenerationClient? = nil) {
         self.dataDirectory = dataDirectory
         _model = StateObject(wrappedValue: TextbookWorkspaceModel(dataDirectory: dataDirectory))
-        _generation = StateObject(wrappedValue: TextbookGenerationModel(dataDirectory: dataDirectory))
+        if let localGeneration {
+            _generation = StateObject(wrappedValue: TextbookGenerationModel(dataDirectory: dataDirectory,
+                generator: localGeneration, reviewer: localGeneration, isConnected: true, destination: localGeneration.baseURL))
+        } else { _generation = StateObject(wrappedValue: TextbookGenerationModel(dataDirectory: dataDirectory)) }
     }
 
     var body: some View {
@@ -104,6 +107,7 @@ struct TextbookGenerationView: View {
                     if model.isRunning {
                         ProgressView(model.phase.rawValue)
                         if model.canCancel { Button("生成を中止") { model.cancel() }.accessibilityIdentifier("cancel-generation") }
+                        if model.destination != nil && model.canCancel { Text("中止は端末での待機を止めます。サーバーの処理や費用予約が取り消されるとは限りません。").font(.footnote) }
                         if model.phase == .cancelling { Text("画面を閉じて読書に戻れます。応答が戻っても教材は保存しません。処理が終了するまで再試行はできません。") }
                         if model.phase == .saving { Text("保存結果を確認しています。保存済みの教材は取り消されません。") }
                     } else if let result = model.result {
@@ -194,6 +198,7 @@ struct TextbookGenerationView: View {
 
     private func preview(_ request: PreparedGenerationRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if let destination = model.destination { Text("送信先: この端末のローカルサーバー（" + destination.absoluteString + "）").font(.footnote) }
             Text("学習目標: " + request.value.learningGoal).font(.headline)
             ForEach(request.value.sources) { source in
                 VStack(alignment: .leading, spacing: 6) {

@@ -10,6 +10,9 @@ const text = (max) =>
         new TextEncoder().encode(s).length <= max,
     );
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const invocationSchema = z
+  .object({ id: z.string().uuid(), provider: text(100), model: text(200) })
+  .strict();
 export const textbookEnvelopeSchema = z
   .object({
     kind: z.enum(["textbook-draft", "textbook-review"]),
@@ -26,8 +29,7 @@ export const textbookEnvelopeSchema = z
           return false;
         }
       }),
-    invocation: z
-      .object({ id: z.string().uuid(), provider: text(100), model: text(200) })
-      .strict(),
+    invocation: invocationSchema,
+    generatorInvocation: invocationSchema.optional(),
   })
   .strict();

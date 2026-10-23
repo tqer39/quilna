@@ -43,14 +43,21 @@ The generation/review/save state machine supports cancellation, late-response re
 Reopening preserves the pending cancellation and prevents retry until the operation returns; late results are not saved.
 Once saving begins, closing waits for its actual result because an already submitted write may commit.
 The default generation service remains disconnected: the normal app cannot send generation requests.
-Dedicated backend integration and live content evaluation remain pending.
+A loopback HTTP client can be explicitly injected into `ReaderAppView` for development, connecting the preview, generation/review stages and immutable save/reading path to the local server contract.
+It accepts only `http://127.0.0.1:<port>`, refuses all redirects, disables cookie/credential/cache storage and caps streamed responses at 192,000 bytes.
+Request and review-stage identities survive retries; request/draft hashes and the server's original generator identity must match before a result can be saved.
+No automatic POST retry occurs. Budget holds, uncertain outcomes, rejected output and expired sessions remain visible failures.
+Cancellation stops the device's wait and discards late responses; it does not guarantee that server execution or its cost reservation is cancelled.
+Normal app entry points do not inject this client. Product authentication/Workers wiring, live whole-book provider adapters and live content evaluation remain pending.
 Publisher publication and update timestamps are retained separately from parsing through storage, search and frozen textbook sources.
 An Atom update date is not substituted for a missing or invalid publication date. The source preview and citation details display both fields when supplied, and mark unknown publication dates explicitly.
 Feed-library schema v2 adds exact publisher-date columns while retaining the old timestamp used for list ordering.
 Legacy v1 timestamps may have represented an update date, so migration leaves the new fields unknown until a feed refresh; saved articles, bookmarks, translations, search identities and immutable textbook payloads are preserved.
 Older app builds reject schema v2; there is no automatic downgrade.
 Synthetic source preview, catalog reading and answer persistence were operated on macOS and iOS Simulator; cancellation/close behavior was operated in a macOS diagnostic using the same UI/model code.
-Automated regressions include cancellation-ignoring generation/review and save-only retry. Live provider sending, billing, physical-device validation and model-quality evaluation have not been performed.
+Automated regressions include cancellation-ignoring generation/review, HTTP validation and stable replay identities, and save-only retry.
+Dedicated synthetic hosts also completed the actual local HTTP generation → review → save → reading → answer-storage path on macOS and iOS Simulator.
+Real URLSession checks rejected a redirect without contacting its target and stopped an oversized chunked response; a cancelled Mac request later completed on the synthetic server without adding a device textbook. Live provider sending, billing, physical-device validation and model-quality evaluation have not been performed.
 
 ## Information collection and translation
 

@@ -158,6 +158,7 @@ These are structural checks; they do not prove factual grounding or a unique sem
 
 The server accepts a review only for the exact completed candidate in its own ledger, bound to the same request.
 Provider output cannot supply invocation identity. The host allocates a new invocation UUID for each successful stage and retains the exact response bytes in its ledger result envelope.
+Review envelopes also return `generatorInvocation` from the completed generation record; the native client compares it with the candidate metadata.
 Every section must have all six Core review criteria with a positive verdict and a reason.
 CAA additions and whole-textbook stages share the existing monthly budget, reservation-before-dispatch, unknown-outcome hold, and no-retry/no-fallback rules.
 An adapter must explicitly declare `textbook-v1`; the CAA provider adapters cannot be silently reused.
@@ -165,7 +166,12 @@ Known usage is charged even when validation rejects the response. Late completio
 Existing CAA ledger records remain valid; older software can reject the added result variants, and no ledger reset/downgrade is provided.
 
 Tests inject synthetic adapters and operate the actual local HTTP server. A shared fixture preserves Swift-produced request/draft/review bytes and digests, checked by both runtimes.
-The native app HTTP client, product authentication/Workers wiring, whole-book live-provider adapters and content-quality evaluation remain pending.
+`LocalTextbookGenerationClient` now provides the explicitly injected native development connection for these routes.
+It obtains the local session CSRF token, sends the exact frozen bytes, validates response hashes and both invocation identities, and uses a deterministic review UUID across client instances.
+It accepts an explicit IPv4 loopback HTTP port only; redirects are refused, response streaming is bounded at 192,000 bytes, and cookies, credential storage and caching are disabled.
+Errors do not trigger automatic retries. HTTP 403 clears the cached token; only a later user retry fetches a fresh session before resubmitting the same operation.
+Device cancellation discards results and closes the transport, while server execution/reservation may continue. Synthetic native Mac/iOS hosts verified generation through answer persistence over real local HTTP.
+Normal application entry points remain disconnected. Product authentication/Workers wiring, whole-book live-provider adapters and content-quality evaluation remain pending.
 No live generation or spending is enabled by these changes.
 
 ## Minimum owner setup and draft approval wording

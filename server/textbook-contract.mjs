@@ -358,6 +358,9 @@ export const textbookContract = {
       requestDigest: input.requestDigest,
       draftDigest,
       data: data.toString("base64"),
+      ...(prepared.previous
+        ? { generatorInvocation: prepared.previous.draft.invocation }
+        : {}),
       invocation: {
         id: randomUUID(),
         provider: model.provider,

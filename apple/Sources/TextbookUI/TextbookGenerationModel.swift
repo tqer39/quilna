@@ -27,6 +27,7 @@ final class TextbookGenerationModel: ObservableObject {
     @Published private(set) var sources: [GenerationSource] = []
     @Published var learningGoal = ""
     let isConnected: Bool
+    let destination: URL?
     private let dataDirectory: URL?
     private let generator: any TextbookDraftGenerating
     private let reviewer: any TextbookDraftReviewing
@@ -39,9 +40,9 @@ final class TextbookGenerationModel: ObservableObject {
     init(dataDirectory: URL? = nil, store: (any GeneratedTextbookStoring)? = nil,
          sourceStore: (any FeedLibraryStoring)? = nil,
          generator: any TextbookDraftGenerating = DisconnectedTextbookGeneration(),
-         reviewer: any TextbookDraftReviewing = DisconnectedTextbookGeneration(), isConnected: Bool = false) {
+         reviewer: any TextbookDraftReviewing = DisconnectedTextbookGeneration(), isConnected: Bool = false, destination: URL? = nil) {
         self.dataDirectory = dataDirectory; self.store = store; self.sourceStore = sourceStore
-        self.generator = generator; self.reviewer = reviewer; self.isConnected = isConnected
+        self.generator = generator; self.reviewer = reviewer; self.isConnected = isConnected; self.destination = destination
     }
 
     var canCancel: Bool { phase == .generating || phase == .reviewing }
@@ -145,7 +146,7 @@ final class TextbookGenerationModel: ObservableObject {
                 try await store.save(record, expectedPreviousVersion: 0)
                 result = record; pendingRecord = nil; phase = .completed
             } catch {
-                if Task.isCancelled { phase = .cancelled; message = "中止後に届いた生成・検証結果は保存していません。" }
+                if Task.isCancelled { phase = .cancelled; message = "中止後に届いた生成・検証結果は保存していません。" + (destination == nil ? "" : "サーバー側の処理と費用予約は別に確認してください。") }
                 else { phase = .failed; message = error.localizedDescription }
             }
         }

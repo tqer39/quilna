@@ -201,6 +201,10 @@ test("whole-book generation/review share durable budget, preserve exact bytes an
   const reviewed = await env.service.propose(f.reviewInput);
   assert.equal(reviewed.status, "complete");
   assert.equal(reviewed.draft.kind, "textbook-review");
+  assert.deepEqual(
+    reviewed.draft.generatorInvocation,
+    generated.draft.invocation,
+  );
   assert.notEqual(reviewed.draft.invocation.id, generated.draft.invocation.id);
   assert.deepEqual(
     JSON.parse(Buffer.from(reviewed.draft.data, "base64")),
