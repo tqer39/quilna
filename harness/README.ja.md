@@ -95,7 +95,7 @@ Git管理領域へファイルを書きません。
 この識別は、プロセス中に一時変更して元に戻す行為を検知する監視ではありません。
 
 各コマンドのstdinには、`goal`、`acceptance`、`codeHash`、`taskHash`、
-`findings`、`evidence`のJSONを渡します。reviewerのstdoutは次の形式のみです。
+`findings`、`evidence`、`history`のJSONを渡します。reviewerのstdoutは次の形式のみです。
 
 ```json
 {"decision":"approve","codeHash":"64文字の小文字SHA-256","findings":[]}
@@ -113,6 +113,122 @@ Codexのreviewには、範囲内で直せる指摘は`revise`、安全に達成�
 固定した担当指示で明示的に許可した場合は、実装・修正担当もローカルの予備検査を行えます。
 予備検査は合格証拠に含めず、ハーネス側の固定checksを別に実行します。
 macOSの開発ツールがsandbox外への一時書込を要求すると、担当内の予備検査は実行できません。
+
+## 検証用ファイルの固定と証拠の要約
+
+実装・修正を担当へ渡す前に、信頼する検証スクリプトと回帰テストを固定します。
+
+```bash
+/private/tmp/textbook-harness freeze-task \
+  -task /absolute/path/task.json \
+  -file /absolute/path/fixed-regression.swift \
+  -file /absolute/path/trusted-test-runner \
+  -output /absolute/path/task.frozen.json
+/private/tmp/textbook-harness run -task /absolute/path/task.frozen.json -state /absolute/path/state
+/private/tmp/textbook-harness summary -state /absolute/path/state -run RUN_ID
+```
+
+`freeze-task`は指定された目標・checks・review設定・上限を保ち、canonicalな絶対パス、内容のSHA-256、ファイルモードを持つ
+`protectedFiles`を追加します。元ファイルを上書きせず、新しい非公開ファイルを作成し、変更済みの固定ファイルを暗黙に再固定しません。
+出力先の親ディレクトリは先に作成してください。固定ファイルは編集対象workspaceの外にも置けます。
+明示したファイルだけが対象です。この省略可能なフィールドを持たない既存タスクの動作は変わりません。
+通常ファイルを最大256個、各256MiBまで扱います。欠落・symlink・内容やモードの変更・FIFOなどの通常ファイル以外を拒否し、FIFOの書込側を待ちません。
+エンジンは各操作の前後、復旧時、既存証拠の確認時に照合します。
+これはcheckpointでの変更検出であり、OSによる書込禁止や、checkpoint間に元へ戻された一時変更の検出ではありません。
+
+`summary`は記録されたソースハッシュに対する最新checks、終了コード、所要時間、ハッシュ付きログ参照と、
+過去の失敗数・修復回数・同一チェックの繰り返し・証拠に記録されたモデル利用量を返します。
+未完了の処理は`phase`と`pendingOperation`で別に示し、まだ証拠になっていない利用量を履歴カウンターで推測しません。
+終了コード0は要約の読取成功を意味し、現在の合格を意味しません。`status`と`stale`を併せて確認してください。
+チェック番号がない旧証拠の繰り返し回数は、推測せず不明（`null`）として返します。
+利用量はthread／turnの組ごとに記録された累積totalが最大のカウンターを採用し、復旧で同じturnを二重計上しません。
+カウンターを持つturn数と、turnの識別情報が不明な操作数を明示します。欠けた利用量は不明のままです。
+これは記録された累積リクエストカウンターであり、1回のコンテキスト長・金額・新たなモデル品質測定ではありません。
+
+モデルとコマンドへの入力には、現在のソースに対する最新checksと短い`history`要約を渡します。
+過去の証拠全体は台帳とログに残し、失敗数や修復回数を隠しません。
+詳細ログは必要なときに読み、再利用前に記録されたSHA-256を照合してください。
+[ネイティブキャッシュの調停](../docs/native-model-evaluation.ja.md)と[回答履歴の初期化](../docs/history-model-evaluation.ja.md)でソースレビュー比較・上限付き修復を記録し、元の修復で解答が見えた制約も保持しています。既知のケースの結果を一般的なモデル品質へ一般化しません。
+ネイティブUIや実機が使えない場合は外部の前提条件として明示し、ソース修正を繰り返す理由にしません。
+
+## 製品タスクの定型生成と前提条件
+
+`prepare-product`は、既存の信頼するタスクの目標、受入条件、元のチェック、実装・レビュー設定、予算を置き換えず、
+選択したホスト検証を追加します。
+
+```bash
+/private/tmp/textbook-harness prepare-product \
+  -task /absolute/path/task.json -output /absolute/path/task.product.json \
+  -profile lint -profile apple-tests -profile macos-app -profile ios-simulator \
+  -tool-dir /absolute/path/node/bin -tool-dir /absolute/path/mise/bin \
+  -tool-dir /absolute/path/actionlint/bin -tool-dir /absolute/path/shellcheck/bin -check-timeout 600 \
+  -file /absolute/path/fixed-regression.swift
+/private/tmp/textbook-harness run -task /absolute/path/task.product.json -state /absolute/path/state
+```
+
+対応するprofileは`lint`、`harness`、`apple-tests`、`macos-app`、`ios-simulator`です。
+canonicalなツールディレクトリを指定してください。例えば`harness`にはインストール済みGo 1.27.1のbinディレクトリを指定します。
+生成コマンドは指定ディレクトリとシステムのディレクトリを使い、認証情報やシェルの起動ファイルを継承しません。
+元の全体時間・操作数上限に、追加するpreflightとcheckの操作を含める必要があります。
+最低限の操作数が足りない場合は、生成時に拒否し、予算を自動で増やしません。
+生成はコマンドやモデルを実行せず、新しい非公開タスクだけを書きます。既存のモデル利用の明示的な有効化と課金ガードも維持します。
+
+`lint`は既存の`mise run --skip-tools lint:all`を実行し、文章・コードに加え、GitHub Actionsとシェルを検査します。
+Node／npm／miseと、設定済みバージョンのactionlint・shellcheckを事前にインストールしてください。
+`MISE_TASK_RUN_AUTO_INSTALL=false`と`MISE_OFFLINE=true`を設定し、検証中の自動インストールとmiseによる通信を無効にします。
+指定するツールディレクトリにはactionlintとshellcheckの実行ファイルも必要です。miseの個人・システム設定は読み込まず、設定・キャッシュ・データ・状態を使い捨ての一時領域へ分離します。固定したプロジェクトの`mise.toml`だけを信頼し、明示したPATHのツールを使います。
+不足するツールは前提条件の失敗として報告します。
+
+選択したrunner、検証を制御するpackage／projectの設定、適用するskillの入口、追加の`-file`回帰テストを固定します。
+`lint`ではmiseとESLint・Markdown・日本語文章・スペルの設定も固定します。`ios-simulator`はcallbackを登録する`apple/iOS/Info.plist`も対象です。
+検証範囲は既存の[ハーネス手順](../.agents/skills/harness-development/SKILL.md)と
+[Apple検証手順](../.agents/skills/apple-native-validation/SKILL.md)に従って選びます。
+[`scripts/product-check.sh`](../scripts/product-check.sh)は同じプロセスグループで既存チェックを直接呼び、ハーネスを入れ子にしません。
+CIとローカルのAppleタスクは[`check-native.sh`](../apple/scripts/check-native.sh)を共有します。
+製品profileの出力は`.local-state/product-build/`に分け、通常の開発・QAの出力先を保持します。
+macOS／iOSのprofileはbundle全体を成果物として自動宣言します。
+
+省略可能な`preflight`は、実装やチェックより前に、読取専用・ログ付き・予算内の操作として実行します。
+失敗時は`blocked`／`prerequisite-failed`となり、実装や修復を呼びません。前提を整えた後のresumeで、その操作を再試行します。
+生成したホストチェックはツールの存在を再確認し、予約終了コード78で後から生じた環境不足を示します。この場合も修復回数を消費しません。
+それ以外の失敗は実際の終了コードを保持し、既存の修復方針を使います。
+`summary`はpreflightの番号、ハッシュ付きログ、失敗数をソースチェックとは別に示します。
+ツールのバージョンもpreflightログへ記録します。これらの確認は依存関係をインストールせず、ホストのあらゆる状態を検査するものでもありません。
+
+人や実機による確認が必要な目標では、`-external "必要な観測"`を繰り返すか、タスクの`externalPrerequisites`に記載します。
+自動チェックとレビューが成功しても`accepted`ではなく`awaiting-external-validation`で終わり、CLIは非ゼロを返します。
+resumeは完了したソース・モデル作業を繰り返しません。これらは要件の宣言であり、検証済みの申告ではありません。
+このCLIには宣言を合格へ上書きする機能はありません。同じソースと成果物の識別情報に結び付けた別の検証記録へ、実際の観測を残してください。
+画面ロック解除、Simulator／実機の操作、翻訳機能の利用可否、署名は外部の条件です。
+ビルド成功やコマンドレビューのfixtureは、それらの成功や独立したモデルレビューの品質を証明しません。
+
+## チェックで必須とする成果物
+
+信頼するチェックでは、`command`と`timeoutSeconds`に加えてworkspace相対パスの`artifacts`を宣言できます。
+
+```json
+{"command":["/absolute/path/trusted-build-check"],"timeoutSeconds":300,"artifacts":[".local-state/native/App.app"]}
+```
+
+ソースを変えずにコマンドが成功すると、エンジンは非公開の`RUN/NNN.artifacts.json`を新規作成し、既存ファイルを上書きしません。
+manifestはタスク・ソースのハッシュ、チェック番号、操作番号と、成果物のディレクトリ全体、ファイルモード、
+内容のSHA-256、内部symlinkの参照先を結び付けます。debug dylibも対象です。
+これは信頼するチェックで観測した内容の記録です。出力のビルド元はチェック自身で検証してください。
+manifestはメタデータであり、バイナリの保管やネイティブUI動作の証明ではありません。
+
+必須成果物は存在する必要があります。記録できない場合は、コマンドの実際の終了コードとログを保持し、
+`artifact-capture-failed`と詳細の`artifactError`を記録してレビュー前に停止します。
+`summary`とレビュー入力にはmanifestの参照とハッシュを含めます。修復後も過去のmanifestのハッシュを照合し、
+現在の出力は適用可能な最新の成功チェック群で照合します。新しい修復・ビルドは古い出力ファイルを置き換えられますが、過去のmanifestは書き換えられません。
+レビューは修復を要求する場合でも成果物を変更できません。ファイルの追加・削除・変更、モードやリンク先の変更があれば、status／resumeで現在の証拠を無効と判定します。
+
+各チェックが所有する重複しない出力パスを指定してください。パスはworkspace配下のcanonicalな相対パスで、
+`..`、`.git`、ハーネス状態保存先との重複を認めません。ルートと親ディレクトリのsymlinkは認めません。
+存在する内部参照先へのsymlinkは辿らず記録し、外部へ出るリンクや特殊ファイルは拒否します。
+1チェックにつき16ルート、8,192エントリ、通常ファイル合計1GiB、1ファイル256MiB、manifest 4MiBが上限です。
+ソースファイルは引き続きコードハッシュで扱い、ビルドでソース識別が変わらないよう出力はGitのignore対象に置きます。
+`artifacts`を持たないチェックの契約は変わらず、バイナリの同一性は証明しません。
+これはcheckpointでの比較であり、ファイルシステムの監視や、観測の間に元へ戻された変更の検出ではありません。
 
 ## 停止・再開と証拠
 

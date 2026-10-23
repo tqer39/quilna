@@ -149,7 +149,11 @@ open apple/.build/native/TsumikiText.app --args \
   --data-directory /private/tmp/tsumiki-native-qa
 ```
 
-成果物は `apple/.build/native/` です。
+成果物の既定の保存先は `apple/.build/native/` です。別のbundleパスを使う場合は`TSUMIKI_MAC_BUNDLE_PATH`で指定します。
+配置スクリプトは出力先と同じファイルシステム上に実行ファイルを準備し、renameで置き換えます。
+旧アプリが動いている間に再ビルドしても、その実行ファイルを直接上書きせず、次の起動から新しい実行ファイルを使います。
+ビルドや配置準備が失敗した場合、以前の実行ファイルとメタデータを保持します。
+実行ファイルとメタデータは個別に置き換えるため、バンドル全体のトランザクションではありません。
 App Store 配布物や Developer ID 署名済みアプリではありません。
 
 ## iOS Simulator 用ビルド
@@ -158,12 +162,10 @@ App Store 配布物や Developer ID 署名済みアプリではありません�
 同じ `TextbookUI` と `TextbookCore` をローカル Swift Package として使用します。
 
 ```bash
-xcodebuild -project apple/TsumikiText.xcodeproj \
-  -scheme TsumikiText-iOS -configuration Debug \
-  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath /private/tmp/adaptive-textbook-ios-build \
-  CODE_SIGNING_ALLOWED=NO build
+sh apple/scripts/check-native.sh ios-build
 ```
+
+この共通スクリプトはCIでも使います。`TSUMIKI_IOS_BUILD_PATH`で既定の`.local-state/ios-build`を変更できます。
 
 ビルド成功と Simulator / 実機での操作確認は別に報告します。
 実機へのインストール・署名・Apple アカウントの設定は行いません。
@@ -171,12 +173,19 @@ xcodebuild -project apple/TsumikiText.xcodeproj \
 ## 自動検証
 
 ```bash
-swift test --package-path apple \
-  --scratch-path /private/tmp/adaptive-textbook-swift-build \
-  --cache-path /private/tmp/adaptive-textbook-swift-cache
+mise run apple:test
+mise run apple:build
 ```
 
-回答の永続化、教材版の分離、同1回答の再保存、異なる内容による上書き拒否、
+これらのタスクとCIは`apple/scripts/check-native.sh`を使います。`TSUMIKI_SWIFT_SCRATCH_PATH`と
+`TSUMIKI_SWIFT_CACHE_PATH`で、既定の`.local-state/swift-build`と`.local-state/swift-cache`を変更できます。
+
+`apple:test`は最初にXcodeのClangで小さなネイティブ検証用実行ファイルを作り、実際の配置スクリプトを実行します。
+旧プロセスの動作中に同じ版・変更した版を配置して起動できること、繰り返し配置できること、
+ビルドや配置準備の失敗時に以前の実行ファイルとメタデータが保持されることを確認します。
+続けてSwiftのテストを実行します。
+
+回答の永続化、教材版の分離、同じ回答の再保存、異なる内容による上書き拒否、
 書込失敗と再試行、破損データの保持、保存中の目次移動を検証します。
 RSS／Atomの文字コード・実体参照・リンク解決、保存後の再読込、
 購読解除中の取得、翻訳キャッシュの遅延応答、原文更新と訳文保存の接続間競合も検証します。

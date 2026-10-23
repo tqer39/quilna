@@ -52,6 +52,9 @@ func (e Engine) New(taskPath string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := verifySnapshots(task.ProtectedFiles); err != nil {
+		return nil, err
+	}
 	if _, err := gitRoot(task.Workspace); err != nil {
 		return nil, err
 	}
@@ -68,6 +71,14 @@ func (e Engine) New(taskPath string) (*Run, error) {
 			return nil, errors.New("state-must-not-be-tracked")
 		}
 	}
+	for _, check := range task.Checks {
+		for _, path := range check.Artifacts {
+			root := filepath.Join(task.Workspace, path)
+			if withinPath(root, e.Store.Directory) || withinPath(e.Store.Directory, root) {
+				return nil, errors.New("artifact-overlaps-state")
+			}
+		}
+	}
 	if task.usesCodex() && !e.AllowCodex {
 		return nil, errors.New("codex-disabled")
 	}
@@ -82,6 +93,9 @@ func (e Engine) New(taskPath string) (*Run, error) {
 	r := &Run{ID: hex.EncodeToString(id[:]), TaskPath: taskPath, TaskHash: hash, Task: task, CodeHash: codeHash, Status: "ready", Phase: "checks", Evidence: []Evidence{}, Findings: []string{}}
 	if task.Implement != nil {
 		r.Phase = "implement"
+	}
+	if len(task.Preflight) > 0 {
+		r.Phase = "preflight"
 	}
 	if err := os.Mkdir(filepath.Join(e.Store.Directory, r.ID), 0o700); err != nil {
 		return nil, err
@@ -123,7 +137,7 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 	if err != nil {
 		return r, err
 	}
-	if r.Status == "accepted" || r.Status == "rejected" {
+	if r.Status == "accepted" || r.Status == "rejected" || r.Status == "awaiting-external-validation" {
 		if current != r.CodeHash {
 			return r, errors.New("code-modified-since-checkpoint")
 		}
@@ -197,6 +211,15 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 		if fixedErr != nil || fixedHash != r.TaskHash {
 			return e.finish(r, "blocked", "fixed-task-modified")
 		}
+		if err := verifySnapshots(r.Task.ProtectedFiles); err != nil {
+			return e.finish(r, "blocked", err.Error())
+		}
+		if err := e.verifyArtifactsDuringRun(ctx, r); err != nil {
+			if ctx.Err() != nil {
+				return e.finish(r, "stopped", "interrupted")
+			}
+			return e.finish(r, "blocked", err.Error())
+		}
 		if r.Operations >= r.Task.MaxOperations {
 			return e.finish(r, "blocked", "operation-budget-exhausted")
 		}
@@ -226,18 +249,26 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 		if err := e.Store.Save(r, false); err != nil {
 			return r, err
 		}
-		inputEvidence := append([]Evidence(nil), r.Evidence...)
+		inputEvidence := latestCheckEvidence(r)
 		for i := range inputEvidence {
 			inputEvidence[i].Log = filepath.Join(e.Store.Directory, inputEvidence[i].Log)
+			if ref := inputEvidence[i].Artifacts; ref != nil {
+				inputEvidence[i].Artifacts = &ArtifactReference{Manifest: filepath.Join(e.Store.Directory, ref.Manifest), SHA256: ref.SHA256}
+			}
+		}
+		history, historyErr := summarizeHistory(r)
+		if historyErr != nil {
+			return e.finish(r, "blocked", historyErr.Error())
 		}
 		input, _ := json.Marshal(struct {
-			Goal       string     `json:"goal"`
-			Acceptance []string   `json:"acceptance"`
-			CodeHash   string     `json:"codeHash"`
-			TaskHash   string     `json:"taskHash"`
-			Findings   []string   `json:"findings"`
-			Evidence   []Evidence `json:"evidence"`
-		}{r.Task.Goal, r.Task.Acceptance, before, r.TaskHash, r.Findings, inputEvidence})
+			Goal       string         `json:"goal"`
+			Acceptance []string       `json:"acceptance"`
+			CodeHash   string         `json:"codeHash"`
+			TaskHash   string         `json:"taskHash"`
+			Findings   []string       `json:"findings"`
+			Evidence   []Evidence     `json:"evidence"`
+			History    HistorySummary `json:"history"`
+		}{r.Task.Goal, r.Task.Acceptance, before, r.TaskHash, r.Findings, inputEvidence, history})
 		var result processResult
 		started := time.Now().UTC()
 		switch r.Phase {
@@ -253,6 +284,8 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 			} else {
 				result = execute(ctx, r.Task.Workspace, *r.Task.Repair, input, r.Task.LogLimitBytes, nil)
 			}
+		case "preflight":
+			result = execute(ctx, r.Task.Workspace, r.Task.Preflight[r.CheckIndex], input, r.Task.LogLimitBytes, nil)
 		case "checks":
 			result = execute(ctx, r.Task.Workspace, r.Task.Checks[r.CheckIndex], input, r.Task.LogLimitBytes, nil)
 		case "review":
@@ -281,6 +314,36 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 		}
 		r.Pending.ObservedHash = after
 		r.Evidence = append(r.Evidence, Evidence{Model: r.Pending.Model, Operation: r.Operations, Phase: r.Phase, CodeHash: before, AfterHash: after, ExitCode: result.exitCode, Outcome: result.outcome, StartedAt: started.Format(time.RFC3339Nano), DurationMillis: result.duration.Milliseconds(), Log: logName, LogHash: logHash})
+		if r.Phase == "preflight" {
+			index := r.CheckIndex
+			r.Evidence[len(r.Evidence)-1].PreflightIndex = &index
+		}
+		if r.Phase == "checks" {
+			index := r.CheckIndex
+			r.Evidence[len(r.Evidence)-1].CheckIndex = &index
+			if result.outcome == "complete" && result.exitCode == 0 && before == after {
+				artifactStarted := time.Now()
+				ref, err := e.captureArtifacts(r, r.Evidence[len(r.Evidence)-1])
+				r.ElapsedMillis += time.Since(artifactStarted).Milliseconds()
+				if err != nil {
+					r.Evidence[len(r.Evidence)-1].Outcome = "artifact-capture-failed"
+					r.Evidence[len(r.Evidence)-1].ArtifactError = err.Error()
+					return e.finish(r, "blocked", "artifact-capture-failed")
+				}
+				r.Evidence[len(r.Evidence)-1].Artifacts = ref
+			}
+		}
+		if err := verifySnapshots(r.Task.ProtectedFiles); err != nil {
+			return e.finish(r, "blocked", err.Error())
+		}
+		if r.Phase == "review" {
+			if err := e.verifyArtifactsDuringRun(ctx, r); err != nil {
+				if ctx.Err() != nil {
+					return e.finish(r, "stopped", "interrupted")
+				}
+				return e.finish(r, "blocked", err.Error())
+			}
+		}
 		if (effect == "verification" || effect == "model-review") && before != after {
 			return e.finish(r, "blocked", "verification-modified-code")
 		}
@@ -293,6 +356,12 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 				return e.finish(r, "stopped", result.outcome) // Keep Pending for explicit recovery/reconciliation.
 			}
 			r.Pending = nil
+			if r.Phase == "preflight" {
+				return e.finish(r, "blocked", "prerequisite-failed")
+			}
+			if r.Phase == "checks" && r.Task.Checks[r.CheckIndex].PrerequisiteExitCode != 0 && result.exitCode == r.Task.Checks[r.CheckIndex].PrerequisiteExitCode {
+				return e.finish(r, "blocked", "prerequisite-failed")
+			}
 			if r.Phase == "checks" && result.outcome == "command-failed" {
 				r.Findings = []string{fmt.Sprintf("check-%d-failed", r.CheckIndex)}
 				if e.prepareRepair(r) {
@@ -312,6 +381,15 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 		r.Pending = nil
 		r.CodeHash = after
 		switch r.Phase {
+		case "preflight":
+			r.CheckIndex++
+			if r.CheckIndex == len(r.Task.Preflight) {
+				r.CheckIndex = 0
+				r.Phase = "checks"
+				if r.Task.Implement != nil {
+					r.Phase = "implement"
+				}
+			}
 		case "implement", "repair":
 			r.Phase = "checks"
 			r.CheckIndex = 0
@@ -346,6 +424,9 @@ func (e Engine) Execute(ctx context.Context, id string, reconcileLocal bool) (*R
 }
 
 func (e Engine) verifyEvidence(r *Run) error {
+	if err := verifySnapshots(r.Task.ProtectedFiles); err != nil {
+		return err
+	}
 	for _, proof := range r.Evidence {
 		if !strings.HasPrefix(proof.Log, r.ID+"/") || filepath.Clean(proof.Log) != proof.Log {
 			return errors.New("evidence-path-invalid")
@@ -355,7 +436,7 @@ func (e Engine) verifyEvidence(r *Run) error {
 			return errors.New("evidence-modified")
 		}
 	}
-	return nil
+	return e.verifyArtifactEvidence(r)
 }
 
 func (e Engine) prepareRepair(r *Run) bool {
@@ -369,6 +450,9 @@ func (e Engine) prepareRepair(r *Run) bool {
 }
 
 func (e Engine) finish(r *Run, status, reason string) (*Run, error) {
+	if status == "accepted" && len(r.Task.ExternalPrerequisites) > 0 {
+		status, reason = "awaiting-external-validation", "external-validation-required"
+	}
 	r.Status = status
 	r.Reason = reason
 	return r, e.Store.Save(r, false)
@@ -405,6 +489,15 @@ func (e Engine) recoverReview(ctx context.Context, r *Run) (*Run, error) {
 		return r, err
 	}
 	r.Evidence = append(r.Evidence, Evidence{Model: r.Pending.Model, Operation: r.Operations, Phase: "review-recovery", CodeHash: current, AfterHash: after, ExitCode: result.exitCode, Outcome: result.outcome, StartedAt: started.Format(time.RFC3339Nano), DurationMillis: result.duration.Milliseconds(), Log: logName, LogHash: logHash})
+	if err := verifySnapshots(r.Task.ProtectedFiles); err != nil {
+		return e.finish(r, "blocked", err.Error())
+	}
+	if err := e.verifyArtifactsDuringRun(ctx, r); err != nil {
+		if ctx.Err() != nil {
+			return e.finish(r, "stopped", "interrupted")
+		}
+		return e.finish(r, "blocked", err.Error())
+	}
 	if current != after {
 		return e.finish(r, "blocked", "review-recovery-modified-code")
 	}
@@ -471,6 +564,9 @@ func (e Engine) recoverModelAction(ctx context.Context, r *Run, reconcile bool) 
 		return r, err
 	}
 	r.Evidence = append(r.Evidence, Evidence{Model: r.Pending.Model, Operation: r.Operations, Phase: r.Pending.Phase + "-recovery", CodeHash: before, AfterHash: after, ExitCode: result.exitCode, Outcome: result.outcome, StartedAt: started.Format(time.RFC3339Nano), DurationMillis: result.duration.Milliseconds(), Log: logName, LogHash: logHash})
+	if err := verifySnapshots(r.Task.ProtectedFiles); err != nil {
+		return e.finish(r, "blocked", err.Error())
+	}
 	if before != after {
 		return e.finish(r, "blocked", "model-recovery-modified-code")
 	}

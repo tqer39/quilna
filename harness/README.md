@@ -95,7 +95,7 @@ Checkpoints made with an older encoding safely become stale and must be validate
 This identifies code snapshots; it does not monitor temporary changes that are reverted during a process.
 
 Each command receives JSON on stdin containing `goal`, `acceptance`, `codeHash`, `taskHash`,
-`findings`, and `evidence`. Reviewer stdout must use only this format:
+`findings`, `evidence`, and `history`. Reviewer stdout must use only this format:
 
 ```json
 {"decision":"approve","codeHash":"64文字の小文字SHA-256","findings":[]}
@@ -113,6 +113,127 @@ The harness does not reinterpret `reject` as a request for repair.
 Implementation and repair owners may also run local preliminary checks when explicitly permitted by their frozen role instructions.
 Preliminary checks are not acceptance evidence; the harness runs its fixed checks separately.
 Preliminary checks inside an owner's environment cannot run when macOS development tools require temporary writes outside the sandbox.
+
+## Fixed controls and concise evidence
+
+Freeze trusted check scripts and regression tests before assigning implementation or repair:
+
+```bash
+/private/tmp/textbook-harness freeze-task \
+  -task /absolute/path/task.json \
+  -file /absolute/path/fixed-regression.swift \
+  -file /absolute/path/trusted-test-runner \
+  -output /absolute/path/task.frozen.json
+/private/tmp/textbook-harness run -task /absolute/path/task.frozen.json -state /absolute/path/state
+/private/tmp/textbook-harness summary -state /absolute/path/state -run RUN_ID
+```
+
+`freeze-task` preserves the supplied goals, checks, review configuration, and limits, and adds
+`protectedFiles` entries containing canonical absolute paths, SHA-256 content hashes, and file modes.
+It creates a new private file without overwriting the original or silently refreezing changed controls.
+The parent directory must already exist. Controls may be outside the editable workspace.
+Only explicitly listed files are protected; tasks without this optional field retain their prior behavior.
+A maximum of 256 regular files, each at most 256 MiB, is supported. Missing files, symlinks,
+content/mode changes, and nonregular files such as FIFOs are refused without waiting for a FIFO writer.
+The engine verifies controls before and after operations, on recovery, and when checking existing evidence.
+This detects checkpoint changes; it is not an OS write prohibition or detection of transient changes reverted between checkpoints.
+
+`summary` reports the latest checks for the recorded source hash, exit codes, durations, and hash-linked log paths,
+plus historical failures, repair cycles, repeated check operations, and model usage from recorded evidence.
+`phase` and `pendingOperation` expose unfinished work separately; history counters do not estimate usage that has not reached evidence.
+Its exit code 0 means that the summary was read, not that the work is currently accepted; inspect `status` and `stale` together.
+Legacy evidence without check indices reports an unknown (`null`) repeated-check count rather than inventing one.
+Usage uses the highest recorded cumulative total for each distinct thread/turn, avoiding double counting after recovery.
+Coverage fields identify turns with counters and operations with unknown turn identity. Missing counters remain unknown.
+These are recorded cumulative request counters, not a single context-window size, a monetary bill, or a new measurement of model quality.
+
+Model and command inputs carry the latest checks for the current source and a compact `history` summary;
+older raw evidence remains in the ledger and logs. Previous failures and repair counts are not concealed.
+Read the full log only when needed and verify its recorded SHA-256 before reusing it.
+Fixed evaluations record source-review comparisons and bounded recovery for [native cache reconciliation](../docs/native-model-evaluation.md) and [history initialization](../docs/history-model-evaluation.md), including the original recovery's solution-exposure limitation. These known cases do not establish general model quality. Unavailable native UI or physical devices must remain explicit external prerequisites,
+not repeated source-repair attempts.
+
+## Maintained product tasks and prerequisites
+
+`prepare-product` adds selected host profiles to an existing trusted task without replacing its goal,
+acceptance criteria, original checks, implementation/reviewer configuration or budgets:
+
+```bash
+/private/tmp/textbook-harness prepare-product \
+  -task /absolute/path/task.json -output /absolute/path/task.product.json \
+  -profile lint -profile apple-tests -profile macos-app -profile ios-simulator \
+  -tool-dir /absolute/path/node/bin -tool-dir /absolute/path/mise/bin \
+  -tool-dir /absolute/path/actionlint/bin -tool-dir /absolute/path/shellcheck/bin -check-timeout 600 \
+  -file /absolute/path/fixed-regression.swift
+/private/tmp/textbook-harness run -task /absolute/path/task.product.json -state /absolute/path/state
+```
+
+Available profiles are `lint`, `harness`, `apple-tests`, `macos-app` and `ios-simulator`.
+Supply canonical tool directories (for example the installed Go 1.27.1 bin directory for `harness`);
+the generated command uses those directories plus system directories, not inherited credentials or shell startup files.
+The original overall time/operation limits must accommodate the added preflight and check operations;
+the generator rejects an impossible minimum operation budget rather than raising it.
+Generation dispatches no command/model and writes only a new private task. The existing model opt-in and billing guard still apply.
+
+The `lint` profile runs the existing `mise run --skip-tools lint:all`, including GitHub Actions and shell checks as well as prose/code checks.
+Install Node/npm/mise and the configured actionlint/shellcheck versions beforehand.
+It sets `MISE_TASK_RUN_AUTO_INSTALL=false` and `MISE_OFFLINE=true`, disabling automatic installation and mise network access during verification.
+The explicit tool directories must include actionlint and shellcheck executables too. Personal/system mise settings are excluded, with configuration/cache/data/state in disposable temporary directories. Only the frozen project `mise.toml` is trusted; tools come from the explicit PATH.
+Missing tools are reported as prerequisite failures.
+
+The task freezes the selected runners, controlling package/project metadata, applicable skill entrypoints,
+and any additional `-file` reproducers. The lint profile also freezes mise, ESLint, Markdown, Japanese and spelling configuration.
+The iOS profile includes the callback registration in `apple/iOS/Info.plist`. Read the existing [harness](../.agents/skills/harness-development/SKILL.md)
+and [Apple validation](../.agents/skills/apple-native-validation/SKILL.md) procedures for scope selection.
+[`scripts/product-check.sh`](../scripts/product-check.sh) invokes existing repository checks directly in the same process group;
+it does not start a nested harness. CI and local Apple tasks share [`check-native.sh`](../apple/scripts/check-native.sh).
+Product builds use `.local-state/product-build/` so ordinary developer/QA output paths are preserved.
+The macOS/iOS profiles declare whole-bundle artifacts automatically.
+
+Optional `preflight` actions run as read-only, logged, budgeted operations before implementation or checks.
+A failed preflight becomes `blocked` / `prerequisite-failed` without dispatching implementation or repair.
+After resolving the prerequisite, resume retries that operation. Generated host checks repeat tool availability checks;
+reserved exit code 78 identifies a later environment failure and does not consume a repair cycle.
+Other failures preserve their actual exit codes and use the existing repair policy.
+`summary` exposes preflight indices, hash-linked logs and failure counts separately from source checks.
+Tool versions are printed into preflight logs. These probes do not install dependencies or verify every possible host condition.
+
+For goals requiring human/device work, repeat `-external "required observation"` or set the task's
+`externalPrerequisites` strings. After automated checks and review succeed, such a run ends as
+`awaiting-external-validation`, not `accepted`, and the CLI returns nonzero. Resume does not replay completed source/model work.
+These declarations are requirements, not attestations; this CLI has no override to mark them passed.
+Record the actual observations in a separate validation record tied to the same source and artifact identities.
+An unlocked screen, Simulator/physical-device interaction, translation availability and signing remain external conditions;
+a successful build or command-review fixture does not establish them or independent model review quality.
+
+## Required check artifacts
+
+A trusted check can declare workspace-relative `artifacts` alongside its `command` and `timeoutSeconds`:
+
+```json
+{"command":["/absolute/path/trusted-build-check"],"timeoutSeconds":300,"artifacts":[".local-state/native/App.app"]}
+```
+
+After a successful command that leaves source unchanged, the engine records a private, exclusive-create
+`RUN/NNN.artifacts.json` manifest. It links the task hash, source hash, check index and operation to each artifact's
+complete directory tree, file modes, content SHA-256 hashes and internal symlink targets, including debug dylibs.
+This records what the trusted check observed; the check itself must establish that the output belongs to its build.
+The manifest is metadata, not an archived binary or proof of native UI behavior.
+
+Required artifacts must exist. Capture failure preserves the command's real exit code and log, records
+`artifact-capture-failed` with an `artifactError`, and blocks before review. Manifest references and hashes
+are included in `summary` and reviewer input. Historical manifests remain hash-verified after repair;
+current output checks use only the latest applicable successful check cycle. A new repair/build may supersede
+old output files but cannot rewrite historical manifests. Review may not alter these outputs, even when requesting repair.
+Status/resume refuse current evidence after files are added, removed, modified or mode/link targets change.
+
+Use disjoint output paths owned by one check each. Paths must be canonical relative paths below the workspace,
+without `..`, `.git` or overlap with harness state. Roots and parent directories cannot be symlinks.
+Internal, non-dangling symlinks are recorded without traversal; escaping links and special files are refused.
+Per check, limits are 16 roots, 8,192 entries, 1 GiB of regular-file data, 256 MiB per file and a 4 MiB manifest.
+Source files remain covered by the code hash; build outputs should stay ignored by Git so building does not modify source identity.
+Checks without `artifacts` retain their prior contract and do not establish binary identity.
+These are checkpoint comparisons, not a filesystem monitor or protection against changes reverted between observations.
 
 ## Stop, resume, and evidence
 
