@@ -513,8 +513,13 @@ struct FullTextSearchBenchmark {
             guard result.cursor > 0, result.cursor < previous else { throw Failure("Keyset cursors must strictly descend") }
             previous = result.cursor
             guard let index = fixture.index(result.article.id), index != writerIndex else { throw Failure("Unexpected fixture article") }
-            let article = fixture.article(index)
-            let translation = fixture.translation(article, index: index)
+            let seeded = fixture.article(index)
+            // v1 stores an ambiguous publication/update sort key, not separate
+            // publisher dates. Migration preserves that key without inventing
+            // either public date. Keep comparing every other original field.
+            let article = FeedArticle(id: seeded.id, feedID: seeded.feedID, remoteID: seeded.remoteID,
+                                      title: seeded.title, url: seeded.url, summary: seeded.summary, content: seeded.content)
+            let translation = fixture.translation(seeded, index: index)
             guard result.isBookmarked == (index < 10_000) else {
                 throw Failure("\(query.name): bookmark state differs from the same saved snapshot")
             }
@@ -778,6 +783,7 @@ struct FullTextSearchBenchmark {
     fileprivate static func verifyCorpus(_ db: SQLiteDatabase, expected: Corpus) throws {
         let values: [(String, Int64)] = [
             ("SELECT count(*) FROM articles", Int64(expected.articles)),
+            ("SELECT count(*) FROM articles WHERE published=CAST(substr(id,16) AS INTEGER) AND source_published IS NULL AND source_updated IS NULL", Int64(expected.articles)),
             ("SELECT count(*) FROM translations WHERE target_language='ja'", Int64(expected.japaneseTranslations)),
             ("SELECT count(*) FROM subscriptions", Int64(expected.subscriptions)),
             ("SELECT count(*) FROM bookmarks", Int64(expected.bookmarks)),
