@@ -87,7 +87,7 @@ public struct SubscriptionRemovalResult: Equatable, Sendable {
 public enum FeedError: Error, Equatable, Sendable, LocalizedError {
     case invalidFeedURL, invalidArticleURL, responseTooLarge, httpStatus(Int), notModified
     case redirectDowngrade, malformedXML, unsafeXML, limitExceeded, unavailable
-    case corrupted, unsupportedSchema(Int), staleTranslation, articleNotFound
+    case corrupted, unsupportedSchema(Int), staleTranslation, articleNotFound, validationPending
 
     public var errorDescription: String? {
         switch self {
@@ -105,6 +105,7 @@ public enum FeedError: Error, Equatable, Sendable, LocalizedError {
         case .unsupportedSchema(let version): "未対応のフィードライブラリ版です: \(version)"
         case .staleTranslation: "元の記事が更新されたため、古い翻訳は保存しませんでした。"
         case .articleNotFound: "記事が見つかりません。"
+        case .validationPending: "保存領域の検査が完了するまで、保存と検索は利用できません。"
         }
     }
 }
@@ -520,6 +521,11 @@ private final class FeedSQLiteBusyObserver: Sendable {
     init(_ notify: @escaping @Sendable () -> Void) { self.notify = notify }
 }
 
+private final class FeedSQLiteValidationObserver: Sendable {
+    let notify: (@Sendable () -> Void)?
+    init(_ notify: (@Sendable () -> Void)?) { self.notify = notify }
+}
+
 private final class FeedSQLiteHandle: @unchecked Sendable {
     let db: OpaquePointer
     private let busyObserver: FeedSQLiteBusyObserver?
@@ -568,14 +574,38 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         try self.init(url: url, onWriteContention: onWriteContention, beforeCommit: nil)
     }
 
+    static func validatedForStartup(directory: URL, progress: (@Sendable () -> Void)?) throws -> FeedLibraryStore {
+        try FeedLibraryStore(url: directory.appendingPathComponent("feed-library.sqlite"), onWriteContention: nil,
+                             beforeCommit: nil, deferSearchPreparation: true, startupProgress: progress, cancellable: true)
+    }
+
     private init(url: URL, onWriteContention: (@Sendable () -> Void)?,
-                 beforeCommit: (@Sendable () -> Void)?, deferSearchPreparation: Bool = false) throws {
+                 beforeCommit: (@Sendable () -> Void)?, deferSearchPreparation: Bool = false,
+                 startupProgress: (@Sendable () -> Void)? = nil, cancellable: Bool = false) throws {
         do { try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true) } catch { throw FeedError.unavailable }
         var opened: OpaquePointer?
         guard sqlite3_open_v2(url.path, &opened, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let opened else { if let opened { sqlite3_close_v2(opened) }; throw FeedError.unavailable }
         connection = FeedSQLiteHandle(opened, onWriteContention: onWriteContention)
         self.beforeCommit = beforeCommit
-        guard try Self.scalarText(opened, "PRAGMA quick_check") == "ok" else { throw FeedError.corrupted }
+        if cancellable { try Task.checkCancellation() }
+        let observer = FeedSQLiteValidationObserver(startupProgress)
+        if cancellable {
+            sqlite3_progress_handler(opened, 1_000, { context in
+                guard let context else { return 1 }
+                Unmanaged<FeedSQLiteValidationObserver>.fromOpaque(context).takeUnretainedValue().notify?()
+                return Task.isCancelled ? 1 : 0
+            }, Unmanaged.passUnretained(observer).toOpaque())
+        }
+        do {
+            try withExtendedLifetime(observer) {
+                defer { if cancellable { sqlite3_progress_handler(opened, 0, nil, nil) } }
+                guard try Self.scalarText(opened, "PRAGMA quick_check") == "ok" else { throw FeedError.corrupted }
+                if cancellable { try Task.checkCancellation() }
+            }
+        } catch {
+            if cancellable && Task.isCancelled { throw CancellationError() }
+            throw error
+        }
         let v = try Self.scalarInteger(opened, "PRAGMA user_version")
         guard v == 0 || v == 1 || v == Self.version else { throw FeedError.unsupportedSchema(v) }
         if v < Self.version {
@@ -630,6 +660,66 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         }
         try FeedArticleSearchIndex.prepare(on: opened, deferred: deferSearchPreparation)
         searchReader = try FeedLibrarySearchReader(url: url)
+    }
+
+    final class CachedReader {
+        private let connection: FeedSQLiteHandle
+        private let version: Int
+        private let hasHistory: Bool
+        init(url: URL) throws {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK, let db else {
+                if let db { sqlite3_close_v2(db) }; throw FeedError.unavailable
+            }
+            connection = FeedSQLiteHandle(db)
+            try exec(db, "BEGIN")
+            do {
+                version = try scalarInteger(db, "PRAGMA user_version")
+                guard [0, 1, 2].contains(version) else { throw FeedError.unsupportedSchema(version) }
+                if version == 0 {
+                    guard try scalarInteger(db, "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'") == 0 else { throw FeedError.corrupted }
+                    hasHistory = false
+                } else {
+                    try validateSchema(db, version: version)
+                    try FeedArticleSearchIndex.preflight(on: db)
+                    try validateRefreshHistory(db)
+                    hasHistory = try scalarInteger(db, "SELECT count(*) FROM sqlite_master WHERE name='feed_refresh_success'") == 1
+                }
+                try exec(db, "COMMIT")
+            } catch {
+                let code = sqlite3_errcode(db) & 0xff
+                try? exec(db, "ROLLBACK")
+                if [SQLITE_READONLY, SQLITE_BUSY, SQLITE_LOCKED].contains(code) { throw FeedError.unavailable }
+                throw error
+            }
+        }
+        func subscriptions() throws -> [FeedSubscription] { version == 0 ? [] : try readSubscriptions(connection.db) }
+        func articles(feedID: String?, bookmarked: Bool = false, limit: Int) throws -> [FeedArticle] {
+            version == 0 ? [] : try readArticles(connection.db, version: version, feedID: feedID, bookmarked: bookmarked, limit: limit)
+        }
+        func isBookmarked(_ id: String) throws -> Bool {
+            guard version != 0 else { return false }
+            return try scalarInt(connection.db, "SELECT count(*) FROM bookmarks WHERE article_id=?", id) > 0
+        }
+        func translation(_ id: String, language: String) throws -> ArticleTranslation? {
+            guard version != 0 else { throw FeedError.articleNotFound }
+            return try readTranslation(connection.db, articleID: id, targetLanguage: language)
+        }
+        func history() throws -> [String: Date] {
+            guard hasHistory else { return [:] }
+            let s = try prepare(connection.db, "SELECT r.feed_id,r.completed_at FROM feed_refresh_success r JOIN subscriptions s ON s.id=r.feed_id")
+            defer { sqlite3_finalize(s) }
+            var result: [String: Date] = [:]
+            while true {
+                switch sqlite3_step(s) {
+                case SQLITE_DONE: return result
+                case SQLITE_ROW:
+                    guard let value = try date(s, 1) else { throw FeedError.corrupted }
+                    result[try text(s, 0)] = value
+                default: throw FeedError.corrupted
+                }
+            }
+        }
     }
 
     private static let refreshHistorySchema = "CREATE TABLE feed_refresh_success(feed_id TEXT PRIMARY KEY REFERENCES subscriptions(id),completed_at REAL NOT NULL)"
@@ -832,10 +922,13 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         }
     }
     public func translation(articleID: String, targetLanguage: String) throws -> ArticleTranslation? {
+        try Self.readTranslation(connection.db, articleID: articleID, targetLanguage: targetLanguage)
+    }
+    private static func readTranslation(_ db: OpaquePointer, articleID: String, targetLanguage: String) throws -> ArticleTranslation? {
         // Read the article source and cached translation with one statement. A
         // second connection therefore cannot change the source between two
         // independently committed SELECTs and make a stale cache row look fresh.
-        let s = try Self.prepare(connection.db, "SELECT a.title,a.summary,a.content,t.source_fingerprint,t.title,t.body FROM articles a LEFT JOIN translations t ON t.article_id=a.id AND t.target_language=? WHERE a.id=?")
+        let s = try Self.prepare(db, "SELECT a.title,a.summary,a.content,t.source_fingerprint,t.title,t.body FROM articles a LEFT JOIN translations t ON t.article_id=a.id AND t.target_language=? WHERE a.id=?")
         defer { sqlite3_finalize(s) }
         try Self.bind(targetLanguage, 1, s)
         try Self.bind(articleID, 2, s)
@@ -860,7 +953,11 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
         defer { sqlite3_finalize(s) }; try Self.bind(a.id, 1, s); try Self.bind(a.feedID, 2, s); try Self.bind(a.remoteID, 3, s); try Self.bind(a.title, 4, s); try Self.bind(a.url?.absoluteString, 5, s); try Self.bind(a.summary, 6, s); try Self.bind(a.content, 7, s); try Self.bind((a.publishedAt ?? a.updatedAt)?.timeIntervalSinceReferenceDate, 8, s); try Self.bind(a.publishedAt?.timeIntervalSinceReferenceDate, 9, s); try Self.bind(a.updatedAt?.timeIntervalSinceReferenceDate, 10, s); guard sqlite3_step(s) == SQLITE_DONE else { throw FeedError.unavailable }
     }
     private func readArticles(feedID: String? = nil, bookmarked: Bool? = nil, limit: Int = 200, id: String? = nil) throws -> [FeedArticle] {
-        let columns = "a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content,a.source_published,a.source_updated"
+        try Self.readArticles(connection.db, feedID: feedID, bookmarked: bookmarked, limit: limit, id: id)
+    }
+    private static func readArticles(_ db: OpaquePointer, version: Int = 2, feedID: String? = nil, bookmarked: Bool? = nil, limit: Int = 200, id: String? = nil) throws -> [FeedArticle] {
+        let dates = version == 1 ? "NULL,NULL" : "a.source_published,a.source_updated"
+        let columns = "a.id,a.feed_id,a.remote_id,a.title,a.url,a.summary,a.content," + dates
         let boundedLimit = max(0, min(limit, 2_000))
         let sql: String
         var values: [String] = []
@@ -875,7 +972,7 @@ public actor FeedLibraryStore: ArticleSearching, ArticleSearchPreparing {
             let whereClause = predicates.isEmpty ? "" : " WHERE " + predicates.joined(separator: " AND ")
             sql = "SELECT \(columns) FROM articles a\(whereClause) ORDER BY a.published DESC,a.id ASC LIMIT ?"
         }
-        let s = try Self.prepare(connection.db, sql)
+        let s = try Self.prepare(db, sql)
         defer { sqlite3_finalize(s) }
         for (offset, value) in values.enumerated() { try Self.bind(value, Int32(offset + 1), s) }
         guard sqlite3_bind_int64(s, Int32(values.count + 1), Int64(boundedLimit)) == SQLITE_OK else { throw FeedError.unavailable }

@@ -43,6 +43,8 @@ final class FeedReaderModel: ObservableObject {
     @Published private(set) var searchPreparing = false
     @Published private(set) var searchPreparation: ArticleSearchPreparation?
     @Published private(set) var preparationFailure: String?
+    @Published private(set) var validationState: FeedLibraryValidationState = .ready
+    @Published private(set) var isStoppingValidation = false
     @Published var feedURL = ""
     @Published var isLoading = true
     @Published private(set) var libraryFailure: String?
@@ -70,6 +72,7 @@ final class FeedReaderModel: ObservableObject {
     private var refreshTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var preparationTask: Task<Void, Never>?
+    private var validationTask: Task<Void, Never>?
     private var isStartingPreparation = false
     private var searchGeneration: UInt64 = 0
     private var cacheGeneration: UInt64 = 0
@@ -90,9 +93,22 @@ final class FeedReaderModel: ObservableObject {
         self.fetcher = fetcher
         self.searcher = searcher ?? (store as? any ArticleSearching)
         self.searchDebounce = searchDebounce
+        if let store, store is any FeedLibraryValidating { validationState = .pending }
     }
 
-    var isPreparingSearch: Bool { searchPreparation?.isReady == false }
+    var libraryWritesAvailable: Bool { validationState.allowsWrites && libraryFailure == nil }
+    var isCheckingLibrary: Bool { validationTask != nil }
+    var validationMessage: String? {
+        guard libraryFailure == nil, !validationState.allowsWrites else { return nil }
+        let reading = articles.isEmpty ? "" : " 表示中の記事は読み取り専用で読めます。"
+        if isStoppingValidation { return "検査の中止を待っています。" + reading }
+        switch validationState {
+        case .failed(let reason): return "保存領域の検査に失敗しました: " + reason + " 保存・検索は利用できません。" + reading
+        case .pending: return "保存領域の検査は未完了です。保存・検索には検査の再開が必要です。" + reading
+        default: return "保存領域を検査中です。保存・検索は完了後に利用できます。" + reading
+        }
+    }
+    var isPreparingSearch: Bool { !validationState.allowsWrites || searchPreparation?.isReady == false }
     var showsSearchResults: Bool { hasSearchQuery && !isPreparingSearch }
 
     var preparationMessage: String? {
@@ -101,7 +117,7 @@ final class FeedReaderModel: ObservableObject {
         return "検索を準備中（\(processed)件確認済み）。記事の閲覧・保存はできます。"
     }
 
-    deinit { preparationTask?.cancel(); refreshTask?.cancel() }
+    deinit { validationTask?.cancel(); preparationTask?.cancel(); refreshTask?.cancel() }
 
     var visibleArticles: [FeedArticle] {
         if showsSearchResults { return searchResults.map(\.article) }
@@ -143,14 +159,17 @@ final class FeedReaderModel: ObservableObject {
         libraryFailure = nil
         do {
             if store == nil {
+                validationState = .pending
                 let directory = try dataDirectory ?? Self.defaultDirectory()
                 store = try await Task.detached(priority: .utility) {
-                    try FeedLibraryStore(directory: directory, deferSearchPreparation: true)
+                    try ReadFirstFeedLibraryStore(directory: directory)
                 }.value
             }
             if searcher == nil { searcher = store as? any ArticleSearching }
+            if let validator = store as? any FeedLibraryValidating { validationState = await validator.validationStatus() }
             try await reloadCache()
             isLoading = false
+            if !validationState.allowsWrites { message = articles.isEmpty ? "保存領域を確認しています。" : "保存済みの記事を読み取り専用で表示しています。"; startLibraryValidation(); return }
             await startSearchPreparation()
             let generationBeforeRefresh = searchGeneration
             await refresh()
@@ -165,8 +184,36 @@ final class FeedReaderModel: ObservableObject {
         }
     }
 
+    func startLibraryValidation() {
+        guard validationTask == nil, let validator = store as? any FeedLibraryValidating else { return }
+        validationState = .checking; isStoppingValidation = false
+        validationTask = Task(priority: .utility) { [weak self] in
+            do {
+                try await validator.validateLibrary()
+                guard let self else { return }
+                self.validationState = await validator.validationStatus()
+                self.validationTask = nil; self.isStoppingValidation = false
+                guard self.validationState.allowsWrites else { return }
+                try await self.reloadCache()
+                await self.startSearchPreparation()
+                self.invalidateSearch(debounced: false)
+                await self.refresh()
+            } catch {
+                guard let self else { return }
+                self.validationState = await validator.validationStatus()
+                self.validationTask = nil; self.isStoppingValidation = false
+                if self.validationState.allowsWrites {
+                    self.libraryFailure = error.localizedDescription
+                }
+            }
+        }
+    }
+    func cancelLibraryValidation() { guard validationTask != nil else { return }; isStoppingValidation = true; validationTask?.cancel() }
+    func waitForLibraryValidation() async { await validationTask?.value }
+    func waitForSearchCompletion() async { await searchTask?.value }
+
     func startSearchPreparation() async {
-        guard preparationTask == nil, !isStartingPreparation,
+        guard libraryWritesAvailable, preparationTask == nil, !isStartingPreparation,
               let preparer = store as? any ArticleSearchPreparing else { return }
         isStartingPreparation = true
         defer { isStartingPreparation = false }
@@ -215,6 +262,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     func addEnteredFeed() async {
+        guard libraryWritesAvailable else { message = FeedError.validationPending.localizedDescription; return }
         guard let url = URL(string: feedURL.trimmingCharacters(in: .whitespacesAndNewlines)), let store else {
             message = "有効な HTTPS フィード URL を入力してください。"
             return
@@ -238,6 +286,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     func remove(_ subscription: FeedSubscription) async {
+        guard libraryWritesAvailable else { message = FeedError.validationPending.localizedDescription; return }
         guard let store else { return }
         epochs[subscription.id, default: 0] += 1
         invalidateCache()
@@ -325,7 +374,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     func refresh(ids: Set<String>? = nil) async {
-        guard let store, !Task.isCancelled else { return }
+        guard libraryWritesAvailable, let store, !Task.isCancelled else { return }
         if isRefreshing {
             guard !isStoppingRefresh else { return }
             if let ids, !pendingRefreshAll {
@@ -506,7 +555,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     func setBookmark(_ desired: Bool, article: FeedArticle) async {
-        guard !bookmarkBusy.contains(article.id), let store else { return }
+        guard libraryWritesAvailable, !bookmarkBusy.contains(article.id), let store else { return }
         guard let current = bookmarkState(for: article) else {
             message = "ブックマーク状態を確認できません。検索を再試行してから操作してください。"
             return
@@ -564,6 +613,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     func saveTranslation(_ translation: ArticleTranslation) async throws {
+        guard libraryWritesAvailable else { throw FeedError.validationPending }
         guard let store else { throw FeedError.unavailable }
         invalidateCache()
         try await store.saveTranslation(translation)

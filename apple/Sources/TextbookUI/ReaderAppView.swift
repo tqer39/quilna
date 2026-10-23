@@ -45,6 +45,7 @@ struct FeedReaderView: View {
     init(dataDirectory: URL?) {
         _model = StateObject(wrappedValue: FeedReaderModel(dataDirectory: dataDirectory))
     }
+    init(model: FeedReaderModel) { _model = StateObject(wrappedValue: model) }
 
     var body: some View {
         NavigationSplitView {
@@ -93,7 +94,7 @@ struct FeedReaderView: View {
                         ContentUnavailableView(
                             searchEmptyTitle,
                             systemImage: model.showsSearchResults ? "magnifyingglass" : (model.showsBookmarksOnly ? "bookmark" : "newspaper"),
-                            description: Text(model.showsSearchResults ? (model.searchMessage ?? "検索条件を変えてお試しください。") : (model.showsBookmarksOnly ? "記事を開いてブックマークすると、ここに表示されます。" : "管理画面からフィードを追加するか、更新状況を確認してください。"))
+                            description: Text(!model.libraryWritesAvailable ? "全体の検査が完了すると、保存・検索を利用できます。" : model.showsSearchResults ? (model.searchMessage ?? "検索条件を変えてお試しください。") : (model.showsBookmarksOnly ? "記事を開いてブックマークすると、ここに表示されます。" : "管理画面からフィードを追加するか、更新状況を確認してください。"))
                         )
                         if !model.showsSearchResults { managementButton }
                         if model.showsSearchResults && (model.searchFailed || model.searchPreparing) {
@@ -237,6 +238,19 @@ struct FeedReaderView: View {
                 Text(summary).font(.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("feed-failure-summary")
             }
+            if let validationMessage = model.validationMessage {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(validationMessage).font(.caption)
+                    if model.isCheckingLibrary {
+                        HStack {
+                            ProgressView().controlSize(.small)
+                            Button("検査を中止") { model.cancelLibraryValidation() }.disabled(model.isStoppingValidation)
+                        }
+                    } else {
+                        Button("保存領域の検査を再試行") { model.startLibraryValidation() }
+                    }
+                }.accessibilityIdentifier("library-validation")
+            }
             if let preparationMessage = model.preparationMessage {
                 VStack(alignment: .leading) {
                     Text(preparationMessage).font(.caption).foregroundStyle(.secondary)
@@ -261,7 +275,7 @@ struct FeedReaderView: View {
         Button { Task { await model.refresh() } } label: {
             Label("再読み込み", systemImage: "arrow.clockwise")
         }
-        .disabled(model.isRefreshing || model.isLoading || model.libraryFailure != nil)
+        .disabled(!model.libraryWritesAvailable || model.isRefreshing || model.isLoading || model.libraryFailure != nil)
         .accessibilityIdentifier("refresh-feeds")
     }
 
@@ -272,6 +286,7 @@ struct FeedReaderView: View {
     }
 
     private var searchEmptyTitle: String {
+        if !model.libraryWritesAvailable { return "保存領域の検査が未完了です" }
         if model.showsSearchResults {
             if model.searchPreparing { return "検索索引を準備しています" }
             if model.searchFailed { return "検索できませんでした" }
@@ -340,7 +355,7 @@ private struct FeedManagementView: View {
                     Divider()
                     Text("購読フィード（\(model.subscriptions.count)件）").font(.headline)
                     if model.subscriptions.isEmpty {
-                        Text("購読中のフィードはありません。URLを入力して追加できます。")
+                        Text(model.libraryWritesAvailable ? "購読中のフィードはありません。URLを入力して追加できます。" : "検査完了後に購読フィードを確認・追加できます。")
                             .foregroundStyle(.secondary)
                     }
                     ForEach(model.subscriptions) { subscription in
@@ -378,7 +393,7 @@ private struct FeedManagementView: View {
         #endif
     }
 
-    private var cannotAdd: Bool { isAdding || model.isLoading || model.libraryFailure != nil }
+    private var cannotAdd: Bool { !model.libraryWritesAvailable || isAdding || model.isLoading || model.libraryFailure != nil }
 
     private func addFeed(starter: Bool = false) {
         guard !cannotAdd, starter || !model.feedURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -408,14 +423,14 @@ private struct FeedManagementView: View {
                     .font(.callout).foregroundStyle(.red).textSelection(.enabled)
             }
             Button("このフィードを再試行") { Task { await model.refresh(ids: [subscription.id]) } }
-                .disabled(model.isRefreshing || removingIDs.contains(subscription.id))
+                .disabled(!model.libraryWritesAvailable || model.isRefreshing || removingIDs.contains(subscription.id))
                 .accessibilityLabel(name(subscription) + "を再試行")
                 .accessibilityIdentifier("retry-feed-" + subscription.id)
             Button("購読を解除", role: .destructive) {
                 removal = subscription
                 confirmsRemoval = true
             }
-            .disabled(removingIDs.contains(subscription.id))
+            .disabled(!model.libraryWritesAvailable || removingIDs.contains(subscription.id))
             .accessibilityLabel(name(subscription) + "の購読を解除")
             .accessibilityIdentifier("remove-feed-" + subscription.id)
         }
@@ -454,7 +469,7 @@ private struct ArticleDetailView: View {
                             Label("ブックマーク状態を確認できません", systemImage: "bookmark.slash")
                         }
                     }
-                    .disabled(bookmarkState == nil || model.bookmarkBusy.contains(article.id))
+                    .disabled(!model.libraryWritesAvailable || bookmarkState == nil || model.bookmarkBusy.contains(article.id))
                     .accessibilityIdentifier("bookmark-article")
                     if let url = article.url {
                         Link("元の記事を開く", destination: url)

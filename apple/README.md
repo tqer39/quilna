@@ -99,7 +99,16 @@ Bookmarked article snapshots are retained after unsubscribing from a feed.
 Translations are tied to the article ID, source text being translated, and target language; a result for an old source cannot overwrite a translation for a new source.
 When the source changes, the Japanese translation for the old source is not displayed as current in either search or article details.
 
-When an existing library has no search index, the app displays cached articles after storage validation and prepares the index in the background.
+The app uses `ReadFirstFeedLibraryStore` to open cached articles through a read-only connection after schema/version preflight.
+Originals and saved Japanese translations can be read while the existing full `PRAGMA quick_check` runs in the background.
+Feed changes, refreshes, bookmarks, translation saves, and search wait for this check to succeed; they remain disabled after failure or cancellation.
+The screen shows the state and provides cancellation and retry. A cancellation-ignoring operation must finish before another check starts.
+Unknown schemas are rejected before cached reading. A database requiring rollback-journal recovery may have no readable cache until normal SQLite recovery and validation finish.
+Failure does not trigger automatic data deletion, reinitialization, or index rebuilding. Each new scene validates its own connection;
+another already-validated scene may continue saving while a check reads its SQLite snapshot.
+This retains the existing quick check, whose coverage differs from a full `integrity_check`; it does not add checks for every logical constraint.
+
+When an existing library has no search index, successful storage validation is followed by background index preparation.
 The search field shows preparation status and the number of articles checked. Reading, bookmarks, and translation saves remain available;
 a query entered during preparation runs automatically once the complete index is ready. Partial search results are never shown.
 Preparation commits at most 8 articles per batch and yields between batches, checking an 8 ms work target after each article.

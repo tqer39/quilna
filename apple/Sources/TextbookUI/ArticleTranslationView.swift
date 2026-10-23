@@ -91,7 +91,7 @@ private struct AvailableTranslationPanel: View {
                 Button(result.translation == nil ? "日本語に翻訳" : "日本語訳を更新") {
                     startTranslation()
                 }
-                .disabled(isBusy || (snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && snapshot.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                .disabled(!model.libraryWritesAvailable || isBusy || (snapshot.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && snapshot.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 .accessibilityIdentifier("translate-article")
                 if isBusy {
                     ProgressView().controlSize(.small)
@@ -99,7 +99,7 @@ private struct AvailableTranslationPanel: View {
                         .accessibilityIdentifier("cancel-translation")
                 }
                 if result.translation != nil && !result.isSaved && !isBusy {
-                    Button("保存を再試行") { retrySave() }
+                    Button("保存を再試行") { retrySave() }.disabled(!model.libraryWritesAvailable)
                         .accessibilityIdentifier("retry-translation-save")
                 }
             }
