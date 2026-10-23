@@ -58,7 +58,7 @@ func PrepareProductTask(input, output string, options ProductOptions) (Task, err
 		case "lint":
 			addControls("package.json", "package-lock.json", "mise.toml", "eslint.config.js", ".markdownlint-cli2.jsonc", ".textlintrc.json", "cspell.json", "scripts/check-docs.mjs", "docs/rules/documentation.md")
 		case "harness":
-			addControls("scripts/check-harness.sh", "harness/go.mod")
+			addControls("scripts/check-harness.sh", "scripts/test-codex-read-policy.py", "harness/go.mod")
 		case "apple-tests":
 			addControls("apple/scripts/check-native.sh", "apple/scripts/test-macos-bundle.sh", "apple/scripts/build-macos-app.sh", "apple/Package.swift", ".agents/skills/apple-native-validation/SKILL.md")
 		case "macos-app":

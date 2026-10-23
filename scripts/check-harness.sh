@@ -20,3 +20,8 @@ evaluation_binary="$(mktemp "${TMPDIR:-/tmp}/textbook-evaluation-harness.XXXXXX"
 trap 'rm -f "$evaluation_binary"' EXIT
 go build -o "$evaluation_binary" ./cmd/harness
 EVALUATION_HARNESS_BINARY="$evaluation_binary" python3 "$task_root/scripts/test-native-evaluation.py"
+
+# Explicit opt-in: isolated native CLI + fixed loopback responses, no real model.
+if [[ -n "${TSUMIKI_CODEX_BINARY:-}" ]]; then
+  python3 "$task_root/scripts/test-codex-read-policy.py" --codex-binary "$TSUMIKI_CODEX_BINARY"
+fi

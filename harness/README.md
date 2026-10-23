@@ -294,11 +294,15 @@ New reviews are read-only; implementation and repair use workspace-write, with `
 For Codex reviews, optional `review.readPaths` restricts command reads to explicitly supplied canonical absolute files/directories plus the CLI's minimal runtime.
 Directories grant all descendants, including ignored files; avoid broad workspace/build/data roots and list the required source, instruction and diagnostic paths.
 Up to 128 paths and 32 KiB of combined path text are supported.
-The adapter opts into the experimental named-permissions API, disables image loading, and uses the same read-only, network-disabled profile at thread and turn start.
+The adapter opts into the experimental named-permissions API, disables image loading, and confirms the read-only, network-disabled profile at thread start.
+The turn inherits that resolved policy without `permissions` or `sandboxPolicy` overrides; selecting the thread profile again by name fails in CLI 0.148.0.
 An unconfirmed profile or inherited profile-name collision stops before a model turn, without falling back to the broad legacy policy.
 The confirmed profile ID is recorded in model metadata. Tasks omitting `readPaths` retain the existing policy.
 An explicit empty list is refused so it cannot silently select the legacy policy.
 This does not freeze ignored-file contents: use existing protected files/artifact manifests for that. It is not a token/cost cap or model-quality result.
+To test actual native CLI turns and command reads without a real model, set `TSUMIKI_CODEX_BINARY` to the native executable when running `mise run harness:check`.
+The two optional fixtures use an empty Codex home and fixed loopback SSE responses: restricted reads refuse an unlisted synthetic file, while the legacy policy still reads it.
+They do not use real credentials or change the production adapter's provider/authentication guard. The `harness` product profile freezes this native test runner.
 Connecting to the model service itself still uses the network.
 A structured JSON schema is specified, and only a completed turn and its corresponding final output are accepted.
 The saved-output `logLimitBytes` is separate from the limit on transient communication volume.

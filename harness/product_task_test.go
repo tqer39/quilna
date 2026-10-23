@@ -17,7 +17,7 @@ func productFixture(t *testing.T) (Engine, string, Task, string) {
 		t.Fatal(err)
 	}
 	root := filepath.Dir(cwd)
-	for _, relative := range []string{"scripts/product-check.sh", "AGENTS.md", ".agents/skills/harness-development/SKILL.md", ".agents/skills/independent-review/SKILL.md", "package.json", "package-lock.json", "mise.toml", "eslint.config.js", ".markdownlint-cli2.jsonc", ".textlintrc.json", "cspell.json", "scripts/check-docs.mjs", "docs/rules/documentation.md", "apple/scripts/check-native.sh", "apple/scripts/test-macos-bundle.sh", "apple/scripts/build-macos-app.sh", "apple/Package.swift", "apple/TsumikiText.xcodeproj/project.pbxproj", "apple/iOS/Info.plist", ".agents/skills/apple-native-validation/SKILL.md"} {
+	for _, relative := range []string{"scripts/product-check.sh", "scripts/check-harness.sh", "scripts/test-codex-read-policy.py", "harness/go.mod", "AGENTS.md", ".agents/skills/harness-development/SKILL.md", ".agents/skills/independent-review/SKILL.md", "package.json", "package-lock.json", "mise.toml", "eslint.config.js", ".markdownlint-cli2.jsonc", ".textlintrc.json", "cspell.json", "scripts/check-docs.mjs", "docs/rules/documentation.md", "apple/scripts/check-native.sh", "apple/scripts/test-macos-bundle.sh", "apple/scripts/build-macos-app.sh", "apple/Package.swift", "apple/TsumikiText.xcodeproj/project.pbxproj", "apple/iOS/Info.plist", ".agents/skills/apple-native-validation/SKILL.md"} {
 		data, err := os.ReadFile(filepath.Join(root, relative))
 		if err != nil {
 			t.Fatal(err)
@@ -132,6 +132,21 @@ func TestIOSOnlyProfileRefusesChangedSwiftPackageBeforeDispatch(t *testing.T) {
 	}
 	if _, err := e.New(output); err == nil || err.Error() != "protected-file-modified" {
 		t.Fatalf("changed iOS Swift package reached dispatch eligibility: %v", err)
+	}
+}
+
+func TestHarnessProfileFreezesNativeReadPolicyRunner(t *testing.T) {
+	e, input, task, tools := productFixture(t)
+	output := filepath.Join(filepath.Dir(input), "native-read-policy.json")
+	if _, err := PrepareProductTask(input, output, ProductOptions{Profiles: []string{"harness"}, ToolDirectories: []string{tools}, CheckTimeoutSeconds: 5}); err != nil {
+		t.Fatal(err)
+	}
+	runner := filepath.Join(task.Workspace, "scripts/test-codex-read-policy.py")
+	if err := os.WriteFile(runner, []byte("raise SystemExit(0)\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.New(output); err == nil || err.Error() != "protected-file-modified" {
+		t.Fatalf("weakened native read-policy runner reached dispatch eligibility: %v", err)
 	}
 }
 
