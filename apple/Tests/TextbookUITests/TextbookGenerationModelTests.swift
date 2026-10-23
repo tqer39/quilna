@@ -23,7 +23,8 @@ private actor GenerationGate {
     func release() { released = true; continuation?.resume(); continuation = nil }
 }
 
-private enum GenerationFixture {
+// Shared by generation and file-sharing workflow tests.
+enum GenerationFixture {
     static func request() throws -> GenerationRequest {
         let article = FeedArticle(id: "fixture", feedID: "feed", title: "Model output", url: nil,
                                   content: "A model outputs text. Tool execution needs separate evidence.")

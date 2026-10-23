@@ -28,7 +28,7 @@ final class TextbookWorkspaceModel: ObservableObject {
             records = reset ? page : records + page
             hasMore = page.count == 20
             message = nil
-        } catch { message = error.localizedDescription }
+        } catch { store = nil; message = error.localizedDescription }
     }
 
     var selectionIdentity: String { selected.map { $0.bookID.uuidString + ":" + String($0.version) } ?? "introductory" }
