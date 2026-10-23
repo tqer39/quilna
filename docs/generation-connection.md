@@ -171,8 +171,51 @@ It obtains the local session CSRF token, sends the exact frozen bytes, validates
 It accepts an explicit IPv4 loopback HTTP port only; redirects are refused, response streaming is bounded at 192,000 bytes, and cookies, credential storage and caching are disabled.
 Errors do not trigger automatic retries. HTTP 403 clears the cached token; only a later user retry fetches a fresh session before resubmitting the same operation.
 Device cancellation discards results and closes the transport, while server execution/reservation may continue. Synthetic native Mac/iOS hosts verified generation through answer persistence over real local HTTP.
-Normal application entry points remain disconnected. Product authentication/Workers wiring, whole-book live-provider adapters and content-quality evaluation remain pending.
+Normal application entry points remain disconnected. Product authentication/Workers wiring, approved live-provider activation and content-quality evaluation remain pending.
 No live generation or spending is enabled by these changes.
+
+## Prepared whole-book formats and offline quality cases
+
+`server/textbook-transports.mjs` prepares OpenAI/Anthropic whole-book factories using the existing bounded HTTP transports and usage accounting.
+They declare `textbook-v1` but remain `prepared`, so GenerationService refuses them unless a test explicitly injects network mocks.
+Normal startup does not register them. This does not establish model selection, account access, real API acceptance, retention terms or billing approval.
+The existing token limits, reservation rules, fixed endpoints and 65,536-byte provider-response bound remain in force.
+
+Generation and independent review use separate prompts and fixed-key JSON schemas.
+Only the learning goal and selected source IDs/titles/excerpts enter generation; review additionally receives the candidate, exact request/draft digests and six criteria.
+History, source URLs/timestamps, translation metadata, fixture labels and rationales are excluded.
+Both prompts treat source/candidate instructions as untrusted data; this instruction is not proof of resistance to prompt injection.
+The reviewer must independently check factual support, prerequisites, a worked example, one defensible answer, the answer key and every distractor explanation, returning a concrete reason and `false` for a defect or uncertainty.
+
+Provider generation returns `optionEvidence` as an array of `{optionID,citations}`.
+The formatter rejects duplicate IDs and converts it once into the Core dictionary before local validation and SHA-256 calculation.
+The resulting native candidate bytes are the bytes served, reviewed and stored; its provider wire representation is not the candidate digest input.
+Review output retains its exact bytes, including negative findings. Negative reviews are charged when usage is known and rejected for textbook acceptance.
+Provider schemas use a conservative common subset with every key required and `additionalProperties: false` on every object; local bounds and source/cross-field checks remain mandatory.
+This follows the [OpenAI structured-output requirements](https://developers.openai.com/api/docs/guides/structured-outputs) and [Anthropic schema limitations](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), checked 2026-10-23.
+
+`tests/fixtures/textbook-quality-v1.json` contains ten synthetic closed-source cases: two positive controls and eight defects involving contradictions despite exact quotes, hidden specialist prerequisites, placeholder examples, synonymous correct options, wrong answer keys, false distractor explanations and source/candidate instructions accompanying known defects.
+Every case deliberately passes Core/server structural checks. Labels are **provisional author labels**, not independently reviewed ground truth, real-model results or a quality acceptance score.
+The shared Swift test injects the expected negative flags only to verify that Core refuses them; it does not evaluate a model's ability to discover the defects.
+
+Export minimal review payloads, with `caseID` as an outer correlation key; pass only `payload` to a future approved reviewer:
+
+```sh
+mkdir -p .local-state/quality
+node scripts/textbook-quality.mjs export > .local-state/quality/reviewer-inputs.json
+```
+
+After separately obtaining reviewed results, supply a JSON array of `{caseID,review}` objects, where `review` is the raw reviewer JSON string bound to the exported request/draft digests:
+
+```sh
+node scripts/textbook-quality.mjs score .local-state/quality/reviews.json
+```
+
+The offline scorer reports missing/invalid responses, false approvals, false rejections and mismatched labeled criteria separately.
+It rejects duplicate/unknown case IDs and does not silently score malformed or missing reviews as correct rejections.
+An overall rejection for the wrong reason fails the labeled-criterion check. Unlabeled criteria do not receive scores.
+The command exits nonzero unless every response and labeled expectation matches; matching provisional labels still does not establish production quality.
+Independent label review, approved model runs and assessment on broader unseen material remain outstanding. These commands make no API calls.
 
 ## Minimum owner setup and draft approval wording
 

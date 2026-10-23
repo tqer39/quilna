@@ -93,3 +93,16 @@ export function normalizeOutput(raw) {
     draftSchema.parse({ gap: wire.gap, block, references: wire.references }),
   );
 }
+
+// Trusted host configuration; never read a formatter from a request or registry.
+export const additionFormat = {
+  prepare(value) {
+    return {
+      payload: minimalPayload(value),
+      systemPrompt,
+      outputSchema,
+      schemaName: "caa_addition",
+    };
+  },
+  normalizeOutput,
+};

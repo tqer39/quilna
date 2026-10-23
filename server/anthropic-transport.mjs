@@ -1,9 +1,4 @@
-import {
-  minimalPayload,
-  normalizeOutput,
-  outputSchema,
-  systemPrompt,
-} from "./provider-format.mjs";
+import { additionFormat } from "./provider-format.mjs";
 import {
   postJson,
   checkOptions,
@@ -11,23 +6,28 @@ import {
   tokenCount,
 } from "./provider-http.mjs";
 
-export function anthropicTransport({ send, secret, mockOnly = false }) {
+export function anthropicTransport({
+  send,
+  secret,
+  mockOnly = false,
+  format = additionFormat,
+}) {
   return {
     kind: mockOnly ? "test-only" : "prepared",
     protocol: "provider-v1",
+    ...(format.id ? { contract: format.id } : {}),
     async generate(payload, options) {
       checkOptions(options, "claude-haiku-5-5");
+      const prepared = format.prepare(payload);
       const headers = secretHeaders(secret, "anthropic");
       const common = {
         model: options.model,
-        messages: [
-          { role: "user", content: JSON.stringify(minimalPayload(payload)) },
-        ],
-        system: systemPrompt,
+        messages: [{ role: "user", content: JSON.stringify(prepared.payload) }],
+        system: prepared.systemPrompt,
         thinking: { type: "disabled" },
         output_config: {
           effort: "low",
-          format: { type: "json_schema", schema: outputSchema },
+          format: { type: "json_schema", schema: prepared.outputSchema },
         },
       };
       const counted = await postJson(
@@ -91,7 +91,7 @@ export function anthropicTransport({ send, secret, mockOnly = false }) {
         response.content[0].type === "text"
       ) {
         try {
-          json = normalizeOutput(response.content[0].text);
+          json = format.normalizeOutput(response.content[0].text, prepared);
           outcome = "complete";
         } catch {
           /* Paid output fails local validation. */

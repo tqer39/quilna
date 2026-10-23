@@ -1,9 +1,4 @@
-import {
-  minimalPayload,
-  normalizeOutput,
-  outputSchema,
-  systemPrompt,
-} from "./provider-format.mjs";
+import { additionFormat } from "./provider-format.mjs";
 import {
   postJson,
   checkOptions,
@@ -11,28 +6,33 @@ import {
   tokenCount,
 } from "./provider-http.mjs";
 
-export function openaiTransport({ send, secret, mockOnly = false }) {
+export function openaiTransport({
+  send,
+  secret,
+  mockOnly = false,
+  format = additionFormat,
+}) {
   // Not installed in start.mjs. A prepared transport is rejected by GenerationService.
   return {
     kind: mockOnly ? "test-only" : "prepared",
     protocol: "provider-v1",
+    ...(format.id ? { contract: format.id } : {}),
     async generate(payload, options) {
       checkOptions(options, "gpt-6-luna");
+      const prepared = format.prepare(payload);
       const headers = secretHeaders(secret, "openai");
       const common = {
         model: options.model,
-        input: [
-          { role: "user", content: JSON.stringify(minimalPayload(payload)) },
-        ],
-        instructions: systemPrompt,
+        input: [{ role: "user", content: JSON.stringify(prepared.payload) }],
+        instructions: prepared.systemPrompt,
         reasoning: { effort: "none" },
         tools: [],
         text: {
           format: {
             type: "json_schema",
-            name: "caa_addition",
+            name: prepared.schemaName,
             strict: true,
-            schema: outputSchema,
+            schema: prepared.outputSchema,
           },
         },
       };
@@ -100,7 +100,7 @@ export function openaiTransport({ send, secret, mockOnly = false }) {
         content[0].type === "output_text"
       ) {
         try {
-          json = normalizeOutput(content[0].text);
+          json = format.normalizeOutput(content[0].text, prepared);
           outcome = "complete";
         } catch {
           /* Paid output fails local validation. */

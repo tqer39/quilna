@@ -2,21 +2,20 @@ import { z } from "zod";
 import { textbookEnvelopeSchema } from "./textbook-envelope.mjs";
 import { createHash, randomUUID } from "node:crypto";
 
+import {
+  uuid,
+  digest,
+  text,
+  object,
+  draftSchema,
+  reviewSchema,
+  reviewCriteria,
+} from "./textbook-schema.mjs";
+import { parseTextbookJSON } from "./strict-json.mjs";
+export { parseTextbookJSON } from "./strict-json.mjs";
+export { reviewCriteria } from "./textbook-schema.mjs";
+
 const hash = (data) => createHash("sha256").update(data).digest("hex");
-const uuid = z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const text = (max) =>
-  z
-    .string()
-    .refine(
-      (s) =>
-        /[^\p{White_Space}]/u.test(s) &&
-        !s.includes("\0") &&
-        !/[\uD800-\uDFFF]/u.test(s) &&
-        Buffer.byteLength(s) <= max,
-    );
-const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const object = (fields) => z.object(fields).strict();
 const nullable = (schema) => schema.nullish();
 const sourceSchema = object({
   id: uuid,
@@ -59,68 +58,6 @@ const requestSchema = object({
   learningGoal: text(1000),
   sources: z.array(sourceSchema).min(1).max(3),
 });
-const citation = object({ sourceID: uuid, quote: text(1500) });
-const citations = z.array(citation).min(1).max(4);
-const option = object({
-  id: identifier,
-  text: text(1000),
-  explanation: text(2000),
-});
-const lesson = object({
-  content: object({
-    id: identifier,
-    title: text(500),
-    objective: text(1000),
-    paragraphs: z.array(text(3000)).min(1).max(6),
-    question: object({
-      id: identifier,
-      prompt: text(2000),
-      options: z.array(option).min(2).max(5),
-      correctOptionID: identifier,
-    }),
-  }),
-  prerequisiteSectionIDs: z.array(identifier).max(8),
-  assumedKnowledge: z.array(text(500)).max(8),
-  workedExample: text(4000),
-  explanationEvidence: citations,
-  exampleEvidence: citations,
-  questionEvidence: citations,
-  optionEvidence: z.record(identifier, citations),
-});
-const draftSchema = object({
-  schemaVersion: z.literal(1),
-  title: text(500),
-  lessons: z.array(lesson).min(1).max(8),
-});
-export const reviewCriteria = Object.freeze([
-  "factualGrounding",
-  "prerequisites",
-  "workedExample",
-  "questionUnambiguous",
-  "correctAnswerSupported",
-  "distractorsExplained",
-]);
-const reviewSchema = object({
-  requestDigest: digest,
-  draftDigest: digest,
-  sections: z
-    .array(
-      object({
-        sectionID: identifier,
-        checks: z
-          .array(
-            object({
-              criterion: z.enum(reviewCriteria),
-              passed: z.boolean(),
-              reason: text(2000),
-            }),
-          )
-          .length(6),
-      }),
-    )
-    .min(1)
-    .max(8),
-});
 const base64 = (maximum) =>
   z
     .string()
@@ -142,32 +79,6 @@ function unique(values) {
   return values.length === new Set(values).size;
 }
 const uuidKey = (id) => id.toLowerCase();
-// JSON.parse alone silently keeps duplicate keys. Reject them, including escaped
-// spellings, before a second runtime can interpret the exact same bytes differently.
-export function parseTextbookJSON(raw) {
-  const value = JSON.parse(raw); // First enforce JSON syntax, including all escapes.
-  const stack = [];
-  const tokens =
-    raw.match(
-      /"(?:\\.|[^"\\])*"|[{}:,]|\[|\]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/g,
-    ) ?? [];
-  for (const token of tokens) {
-    if (token === "{" || token === "[") {
-      if (stack.length >= 32) throw Error("textbook-json-depth");
-      stack.push(token === "{" ? { keys: new Set(), key: true } : null);
-    } else if (token === "}" || token === "]") stack.pop();
-    else if (token === ",") {
-      if (stack.at(-1)) stack.at(-1).key = true;
-    } else if (token.startsWith('"') && stack.at(-1)?.key) {
-      const key = JSON.parse(token),
-        object = stack.at(-1);
-      if (object.keys.has(key)) throw Error("duplicate-json-key");
-      object.keys.add(key);
-      object.key = false;
-    }
-  }
-  return value;
-}
 function decode(data, maximum, schema) {
   if (data.length > maximum) throw Error("textbook-size");
   return schema.parse(
