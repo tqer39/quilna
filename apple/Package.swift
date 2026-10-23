@@ -25,7 +25,7 @@ let package = Package(
         .target(name: "TextbookUI", dependencies: ["TextbookCore"]),
         .executableTarget(name: "TsumikiText", dependencies: ["TextbookUI"]),
         .testTarget(name: "TextbookCoreTests", dependencies: ["TextbookCore", "CSQLite"]),
-        .testTarget(name: "TextbookUITests", dependencies: ["TextbookUI", "TextbookCore"]),
+        .testTarget(name: "TextbookUITests", dependencies: ["TextbookUI", "TextbookCore", "CSQLite"]),
     ],
     swiftLanguageModes: [.v6]
 )

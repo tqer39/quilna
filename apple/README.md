@@ -82,7 +82,10 @@ Redirects still share the three-request bound but may converge on the same desti
 Completed feeds are saved and displayed without waiting for slower feeds. The management screen shows each feed's progress,
 last successful update (including HTTP 304, retained across restarts), failure, and individual retry.
 The reading screen keeps concise status while management holds detailed failures, distinguishing offline, fetch, and storage/read errors.
-A failed initial storage read can be retried without resetting data. Unsubscription requires confirmation explaining that bookmarked
+A failed initial storage read can be retried without resetting data.
+Retry reopens the model-owned library after an external backup restore, including failures that occur after schema preflight.
+Explicitly injected storage/search providers keep their ownership; the app does not restore or repair files automatically.
+Unsubscription requires confirmation explaining that bookmarked
 articles and their saved Japanese translations remain while other articles are deleted.
 Retries become available after the current refresh finishes or stops. “更新を中止” cancels active requests and clears queued work;
 requests that ignore cancellation must finish before a new refresh can start, and their late responses are discarded.

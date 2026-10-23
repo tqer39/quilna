@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import CSQLite
 @testable import TextbookCore
 @testable import TextbookUI
 
@@ -22,6 +23,16 @@ private actor LibraryGate {
 private actor StartupNoNetwork: FeedFetching {
     var calls = 0
     func fetch(_ subscription: FeedSubscription) throws -> FeedFetchResult { calls += 1; throw FeedError.httpStatus(503) }
+}
+private actor StartupSearchProbe: ArticleSearching {
+    private(set) var calls = 0
+    func searchArticles(_ request: ArticleSearchRequest) -> ArticleSearchPage {
+        calls += 1
+        return ArticleSearchPage(results: [ArticleSearchResult(
+            article: FeedArticle(id: "injected-result", feedID: "injected", title: request.text, url: nil),
+            translation: nil, cursor: 1, isBookmarked: false
+        )], nextCursor: nil)
+    }
 }
 @MainActor
 final class FeedLibraryValidationModelTests: XCTestCase {
@@ -69,6 +80,65 @@ final class FeedLibraryValidationModelTests: XCTestCase {
         try await core.setBookmarked(articleID: article.id, bookmarked: true)
         try await core.saveTranslation(ArticleTranslation(articleID: article.id, sourceFingerprint: article.sourceFingerprint, targetLanguage: "ja", title: "日本語", body: "保存した日本語訳"))
         return (directory, article)
+    }
+    func testCacheReadFailureRetryReopensAtomicallyRestoredLibrary() async throws {
+        try await checkCacheReadFailureRetry()
+    }
+    func testInjectedSearcherSurvivesCacheFailureRetry() async throws {
+        let searcher = StartupSearchProbe()
+        try await checkCacheReadFailureRetry(searcher: searcher)
+        let calls = await searcher.calls
+        XCTAssertGreaterThan(calls, 0)
+    }
+    private func checkCacheReadFailureRetry(searcher: StartupSearchProbe? = nil) async throws {
+        let (source, article) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let directory = source.appendingPathComponent("working")
+        let recovered = source.appendingPathComponent("recovered")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: recovered, withIntermediateDirectories: true)
+        let database = directory.appendingPathComponent("feed-library.sqlite")
+        let sourceDatabase = source.appendingPathComponent("feed-library.sqlite")
+        try copyDatabase(from: sourceDatabase, to: database)
+        try copyDatabase(from: sourceDatabase, to: recovered.appendingPathComponent("feed-library.sqlite"))
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(database.path, &connection), SQLITE_OK)
+        let db = try XCTUnwrap(connection)
+        // Valid schema, invalid subscription ID/URL pair: opening succeeds,
+        // but the first cache read refuses the row.
+        XCTAssertEqual(sqlite3_exec(db, "UPDATE subscriptions SET url='https://damaged.invalid/feed'", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(db), SQLITE_OK)
+        let model = FeedReaderModel(dataDirectory: directory, fetcher: StartupNoNetwork(), searcher: searcher, searchDebounce: .zero)
+        await model.initialize()
+        XCTAssertNotNil(model.libraryFailure)
+        XCTAssertFalse(model.isCheckingLibrary)
+        XCTAssertTrue(model.visibleArticles.isEmpty)
+
+        // Restore the complete SQLite backup, including the directory boundary
+        // for journals. The failed reader still holds the damaged file open.
+        try FileManager.default.moveItem(at: directory, to: source.appendingPathComponent("damaged"))
+        try FileManager.default.moveItem(at: recovered, to: directory)
+        model.searchText = "日本語"
+        await model.initialize()
+        await model.waitForLibraryValidation()
+        await model.waitForSearchCompletion()
+        XCTAssertNil(model.libraryFailure)
+        XCTAssertTrue(model.libraryWritesAvailable)
+        XCTAssertEqual(model.articles, [article])
+        XCTAssertEqual(model.bookmarkedIDs, [article.id])
+        XCTAssertEqual(model.searchResults.map(\.article.id), [searcher == nil ? article.id : "injected-result"])
+        let japanese = try await model.cachedTranslation(for: TranslationSnapshot(article: article))
+        XCTAssertEqual(japanese?.body, "保存した日本語訳")
+    }
+    private func copyDatabase(from source: URL, to destination: URL) throws {
+        var input: OpaquePointer?, output: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(source.path, &input, SQLITE_OPEN_READONLY, nil), SQLITE_OK)
+        defer { sqlite3_close(input) }
+        XCTAssertEqual(sqlite3_open(destination.path, &output), SQLITE_OK)
+        defer { sqlite3_close(output) }
+        let backup = try XCTUnwrap(sqlite3_backup_init(output, "main", input, "main"))
+        XCTAssertEqual(sqlite3_backup_step(backup, -1), SQLITE_DONE)
+        XCTAssertEqual(sqlite3_backup_finish(backup), SQLITE_OK)
     }
     func testCachedOriginalAndJapaneseVisibleBeforeValidationAndPendingQueryRunsAfterward() async throws {
         let (directory, article) = try await fixture()

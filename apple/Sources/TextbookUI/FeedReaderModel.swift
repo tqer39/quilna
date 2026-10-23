@@ -60,6 +60,8 @@ final class FeedReaderModel: ObservableObject {
 
     private var store: (any FeedLibraryStoring)?
     private var searcher: (any ArticleSearching)?
+    private let ownsStore: Bool
+    private let injectedSearcher: (any ArticleSearching)?
     private let searchDebounce: Duration
     private let fetcher: any FeedFetching
     private let dataDirectory: URL?
@@ -90,6 +92,8 @@ final class FeedReaderModel: ObservableObject {
     ) {
         self.dataDirectory = dataDirectory
         self.store = store
+        self.ownsStore = store == nil
+        self.injectedSearcher = searcher
         self.fetcher = fetcher
         self.searcher = searcher ?? (store as? any ArticleSearching)
         self.searchDebounce = searchDebounce
@@ -177,6 +181,12 @@ final class FeedReaderModel: ObservableObject {
                 scheduleSearch(debounced: false)
             }
         } catch {
+            if ownsStore {
+                // Retry must reopen a recovered file, rather than retain a
+                // failed cache connection (and the searcher retaining it).
+                store = nil
+                searcher = injectedSearcher
+            }
             isLoading = false
             libraryFailure = error.localizedDescription
             initialized = false
