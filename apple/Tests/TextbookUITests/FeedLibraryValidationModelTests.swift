@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import XCTest
 import CSQLite
@@ -32,6 +33,37 @@ private actor StartupSearchProbe: ArticleSearching {
             article: FeedArticle(id: "injected-result", feedID: "injected", title: request.text, url: nil),
             translation: nil, cursor: 1, isBookmarked: false
         )], nextCursor: nil)
+    }
+}
+private func damageSubscription(in database: URL) throws {
+    var connection: OpaquePointer?
+    guard sqlite3_open(database.path, &connection) == SQLITE_OK, let connection else {
+        sqlite3_close(connection)
+        throw FeedError.unavailable
+    }
+    defer { sqlite3_close(connection) }
+    guard sqlite3_exec(connection, "UPDATE subscriptions SET url='https://damaged.invalid/feed'", nil, nil, nil) == SQLITE_OK else {
+        throw FeedError.unavailable
+    }
+}
+private actor CacheDamagingFetcher: FeedFetching {
+    var database: URL?
+    var gate: LibraryGate?
+    func arm(_ database: URL) { self.database = database }
+    func armGate(_ gate: LibraryGate) { self.gate = gate }
+    func fetch(_ subscription: FeedSubscription) async throws -> FeedFetchResult {
+        if let gate {
+            self.gate = nil
+            try await gate.pause() // Deliberately ignores cancellation.
+            let late = FeedArticle(id: "late", feedID: subscription.id, title: "Obsolete response", url: nil)
+            return .updated(ParsedFeed(id: subscription.id, sourceURL: subscription.url, title: "Late", articles: [late]),
+                            eTag: nil, lastModified: nil)
+        }
+        if let database {
+            self.database = nil
+            try damageSubscription(in: database)
+        }
+        return .notModified
     }
 }
 @MainActor
@@ -89,6 +121,109 @@ final class FeedLibraryValidationModelTests: XCTestCase {
         try await checkCacheReadFailureRetry(searcher: searcher)
         let calls = await searcher.calls
         XCTAssertGreaterThan(calls, 0)
+    }
+    func testPostValidationReadFailureReopensRestoredLibrary() async throws {
+        try await checkLaterReadFailureRecovery(phase: "validation")
+    }
+    func testRefreshStartReadFailureReopensRestoredLibrary() async throws {
+        try await checkLaterReadFailureRecovery(phase: "refresh-start")
+    }
+    func testRefreshCompletionReadFailureReopensRestoredLibraryAndRetainsInjectedSearcher() async throws {
+        try await checkLaterReadFailureRecovery(phase: "refresh-completion", searcher: StartupSearchProbe())
+    }
+    func testRecoveryDrainsCancellationIgnoringRefreshBeforeReopening() async throws {
+        let (source, article) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let directory = source.appendingPathComponent("working"), backup = source.appendingPathComponent("backup")
+        for destination in [directory, backup] {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try copyDatabase(from: source.appendingPathComponent("feed-library.sqlite"),
+                             to: destination.appendingPathComponent("feed-library.sqlite"))
+        }
+        let fetcher = CacheDamagingFetcher(), gate = LibraryGate()
+        let model = FeedReaderModel(dataDirectory: directory, fetcher: fetcher)
+        await model.initialize(); await model.waitForLibraryValidation()
+        await fetcher.armGate(gate)
+        let refreshing = Task { await model.refresh() }
+        await gate.started()
+        try damageSubscription(in: directory.appendingPathComponent("feed-library.sqlite"))
+        await model.setBookmark(false, article: article)
+        XCTAssertNotNil(model.libraryFailure)
+        XCTAssertTrue(model.isStoppingRefresh)
+        let damaged = source.appendingPathComponent("damaged")
+        try FileManager.default.moveItem(at: directory, to: damaged)
+        try FileManager.default.moveItem(at: backup, to: directory)
+        let enteredRetry = expectation(description: "explicit retry awaits the old worker")
+        let observation = model.$isLoading.sink { if $0 { enteredRetry.fulfill() } }
+        let retrying = Task { await model.initialize() }
+        await fulfillment(of: [enteredRetry], timeout: 2)
+        XCTAssertNotNil(model.libraryFailure)
+        XCTAssertTrue(model.isRefreshing)
+        await gate.release()
+        await refreshing.value; await retrying.value; await model.waitForLibraryValidation()
+        XCTAssertNil(model.libraryFailure)
+        XCTAssertFalse(model.isRefreshing)
+        XCTAssertEqual(model.articles, [article])
+        XCTAssertEqual(model.bookmarkedIDs, [article.id])
+        let oldStore = try FeedLibraryStore(directory: damaged)
+        let oldArticles = try await oldStore.articles()
+        XCTAssertFalse(oldArticles.contains { $0.id == "late" })
+        withExtendedLifetime(observation) {}
+    }
+    private func checkLaterReadFailureRecovery(phase: String, searcher: StartupSearchProbe? = nil) async throws {
+        let (source, article) = try await fixture()
+        defer { try? FileManager.default.removeItem(at: source) }
+        let directory = source.appendingPathComponent("working")
+        let recovered = source.appendingPathComponent("recovered")
+        for destination in [directory, recovered] {
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            try copyDatabase(from: source.appendingPathComponent("feed-library.sqlite"),
+                             to: destination.appendingPathComponent("feed-library.sqlite"))
+        }
+        let backupStore = try FeedLibraryStore(directory: recovered)
+        _ = try await backupStore.addSubscription(url: URL(string: "https://backup-only.invalid/feed")!)
+        let database = directory.appendingPathComponent("feed-library.sqlite")
+        let fetcher = CacheDamagingFetcher()
+        let model = FeedReaderModel(dataDirectory: directory, fetcher: fetcher, searcher: searcher, searchDebounce: .zero)
+        var sawChecking = false
+        var damaged = false
+        var mutationError: Error?
+        let observation = model.$validationState.sink { state in
+            if state == .checking { sawChecking = true }
+            if phase == "validation", state == .ready, sawChecking, !damaged {
+                damaged = true
+                do { try damageSubscription(in: database) } catch { mutationError = error }
+            }
+        }
+        await model.initialize()
+        await model.waitForLibraryValidation()
+        if phase == "validation" {
+            XCTAssertTrue(damaged)
+            XCTAssertNil(mutationError)
+        } else {
+            XCTAssertNil(model.libraryFailure)
+            XCTAssertEqual(model.articles, [article])
+            if phase == "refresh-start" { try damageSubscription(in: database) }
+            else { await fetcher.arm(database) }
+            await model.refresh()
+        }
+        XCTAssertNotNil(model.libraryFailure, "Every cache row-read failure must expose the storage retry")
+        XCTAssertFalse(model.libraryWritesAvailable)
+        try FileManager.default.moveItem(at: directory, to: source.appendingPathComponent("damaged"))
+        try FileManager.default.moveItem(at: recovered, to: directory)
+        model.searchText = "日本語"
+        await model.initialize()
+        await model.waitForLibraryValidation()
+        await model.waitForSearchCompletion()
+        XCTAssertNil(model.libraryFailure)
+        XCTAssertTrue(model.libraryWritesAvailable)
+        XCTAssertEqual(model.subscriptions.count, 2, "Retry must read the replacement DB, not just retain the old snapshot")
+        XCTAssertEqual(model.articles, [article])
+        XCTAssertEqual(model.bookmarkedIDs, [article.id])
+        XCTAssertEqual(model.searchResults.map(\.article.id), [searcher == nil ? article.id : "injected-result"])
+        let japanese = try await model.cachedTranslation(for: TranslationSnapshot(article: article))
+        XCTAssertEqual(japanese?.body, "保存した日本語訳")
+        withExtendedLifetime(observation) {}
     }
     private func checkCacheReadFailureRetry(searcher: StartupSearchProbe? = nil) async throws {
         let (source, article) = try await fixture()

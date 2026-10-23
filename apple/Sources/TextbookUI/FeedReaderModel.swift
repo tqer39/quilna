@@ -66,6 +66,7 @@ final class FeedReaderModel: ObservableObject {
     private let fetcher: any FeedFetching
     private let dataDirectory: URL?
     private var initialized = false
+    private var libraryGeneration: UInt64 = 0
     private var epochs: [String: Int] = [:]
     private var pendingRefreshAll = false
     private var pendingRefreshIDs: Set<String> = []
@@ -160,7 +161,15 @@ final class FeedReaderModel: ObservableObject {
         guard !initialized else { return }
         initialized = true
         isLoading = true
+        // Do not let a cancelled worker retain/write the old database while
+        // the explicit retry opens its replacement.
+        if libraryFailure != nil {
+            await validationTask?.value
+            await preparationTask?.value
+            await refreshTask?.value
+        }
         libraryFailure = nil
+        let generation = libraryGeneration
         do {
             if store == nil {
                 validationState = .pending
@@ -170,39 +179,39 @@ final class FeedReaderModel: ObservableObject {
                 }.value
             }
             if searcher == nil { searcher = store as? any ArticleSearching }
-            if let validator = store as? any FeedLibraryValidating { validationState = await validator.validationStatus() }
+            if let validator = store as? any FeedLibraryValidating {
+                let state = await validator.validationStatus()
+                guard generation == libraryGeneration else { return }
+                validationState = state
+            }
             try await reloadCache()
+            guard generation == libraryGeneration else { return }
             isLoading = false
             if !validationState.allowsWrites { message = articles.isEmpty ? "保存領域を確認しています。" : "保存済みの記事を読み取り専用で表示しています。"; startLibraryValidation(); return }
             await startSearchPreparation()
+            guard generation == libraryGeneration else { return }
             let generationBeforeRefresh = searchGeneration
             await refresh()
             if hasSearchQuery, searchGeneration == generationBeforeRefresh {
                 scheduleSearch(debounced: false)
             }
         } catch {
-            if ownsStore {
-                // Retry must reopen a recovered file, rather than retain a
-                // failed cache connection (and the searcher retaining it).
-                store = nil
-                searcher = injectedSearcher
-            }
-            isLoading = false
-            libraryFailure = error.localizedDescription
-            initialized = false
-            message = "保存領域を利用できません: \(error.localizedDescription)"
+            if generation == libraryGeneration { failLibraryRead(error) }
         }
     }
 
     func startLibraryValidation() {
         guard validationTask == nil, let validator = store as? any FeedLibraryValidating else { return }
         validationState = .checking; isStoppingValidation = false
+        let generation = libraryGeneration
         validationTask = Task(priority: .utility) { [weak self] in
+            defer { self?.validationTask = nil; self?.isStoppingValidation = false }
             do {
                 try await validator.validateLibrary()
                 guard let self else { return }
-                self.validationState = await validator.validationStatus()
-                self.validationTask = nil; self.isStoppingValidation = false
+                let state = await validator.validationStatus()
+                guard generation == self.libraryGeneration else { return }
+                self.validationState = state
                 guard self.validationState.allowsWrites else { return }
                 try await self.reloadCache()
                 await self.startSearchPreparation()
@@ -210,8 +219,9 @@ final class FeedReaderModel: ObservableObject {
                 await self.refresh()
             } catch {
                 guard let self else { return }
-                self.validationState = await validator.validationStatus()
-                self.validationTask = nil; self.isStoppingValidation = false
+                let state = await validator.validationStatus()
+                guard generation == self.libraryGeneration else { return }
+                self.validationState = state
                 if self.validationState.allowsWrites {
                     self.libraryFailure = error.localizedDescription
                 }
@@ -225,12 +235,15 @@ final class FeedReaderModel: ObservableObject {
     func startSearchPreparation() async {
         guard libraryWritesAvailable, preparationTask == nil, !isStartingPreparation,
               let preparer = store as? any ArticleSearchPreparing else { return }
+        let generation = libraryGeneration
         isStartingPreparation = true
-        defer { isStartingPreparation = false }
+        defer { if generation == libraryGeneration { isStartingPreparation = false } }
         let wasPreparing = isPreparingSearch
         preparationFailure = nil
         do {
-            searchPreparation = try await preparer.searchPreparationStatus()
+            let state = try await preparer.searchPreparationStatus()
+            guard generation == libraryGeneration, libraryWritesAvailable else { return }
+            searchPreparation = state
             guard isPreparingSearch else {
                 // Another scene may have finished while this scene showed a
                 // retry. Run the pending query even without starting a worker.
@@ -239,6 +252,7 @@ final class FeedReaderModel: ObservableObject {
             }
             invalidateSearch(debounced: false)
         } catch {
+            guard generation == libraryGeneration else { return }
             searchPreparation = .preparing(processedArticles: 0)
             preparationFailure = error.localizedDescription
             return
@@ -249,13 +263,14 @@ final class FeedReaderModel: ObservableObject {
                 var lastPublished = clock.now
                 while !Task.isCancelled {
                     let state = try await preparer.prepareSearchBatch()
+                    guard let self, generation == self.libraryGeneration, !Task.isCancelled else { break }
                     if state.isReady || lastPublished.duration(to: clock.now) >= .milliseconds(100) {
-                        self?.searchPreparation = state
+                        self.searchPreparation = state
                         lastPublished = clock.now
                     }
                     if state.isReady {
-                        self?.preparationTask = nil
-                        self?.invalidateSearch(debounced: false)
+                        self.preparationTask = nil
+                        self.invalidateSearch(debounced: false)
                         return
                     }
                     // Suspend outside the store actor and outside a transaction.
@@ -265,7 +280,7 @@ final class FeedReaderModel: ObservableObject {
             } catch is CancellationError {
                 // The committed cursor is retained for the next open.
             } catch {
-                self?.preparationFailure = error.localizedDescription
+                if generation == self?.libraryGeneration { self?.preparationFailure = error.localizedDescription }
             }
             self?.preparationTask = nil
         }
@@ -277,16 +292,18 @@ final class FeedReaderModel: ObservableObject {
             message = "有効な HTTPS フィード URL を入力してください。"
             return
         }
+        let generation = libraryGeneration
         do {
             invalidateCache()
             let subscription = try await store.addSubscription(url: url, title: nil)
+            guard generation == libraryGeneration else { return }
             invalidateCache()
             epochs[subscription.id, default: 0] += 1
             feedURL = ""
             try await reloadCache()
             await refresh(ids: [subscription.id])
         } catch {
-            message = error.localizedDescription
+            if generation == libraryGeneration { message = error.localizedDescription }
         }
     }
 
@@ -298,10 +315,12 @@ final class FeedReaderModel: ObservableObject {
     func remove(_ subscription: FeedSubscription) async {
         guard libraryWritesAvailable else { message = FeedError.validationPending.localizedDescription; return }
         guard let store else { return }
+        let generation = libraryGeneration
         epochs[subscription.id, default: 0] += 1
         invalidateCache()
         do {
             let result = try await store.removeSubscription(id: subscription.id)
+            guard generation == libraryGeneration else { return }
             invalidateCache()
             subscriptions.removeAll { $0.id == subscription.id }
             if selectedFeedID == subscription.id {
@@ -351,7 +370,7 @@ final class FeedReaderModel: ObservableObject {
                 message = "購読を削除しましたが、保存済み記事の再読み込みに失敗しました: \(error.localizedDescription)"
             }
         } catch {
-            message = "購読を削除できませんでした: \(error.localizedDescription)"
+            if generation == libraryGeneration { message = "購読を削除できませんでした: \(error.localizedDescription)" }
         }
     }
 
@@ -571,11 +590,13 @@ final class FeedReaderModel: ObservableObject {
             return
         }
         guard current != desired else { return }
+        let generation = libraryGeneration
         bookmarkBusy.insert(article.id)
-        defer { bookmarkBusy.remove(article.id) }
+        defer { if generation == libraryGeneration { bookmarkBusy.remove(article.id) } }
         do {
             invalidateCache()
             let result = try await store.setBookmarked(articleID: article.id, bookmarked: desired)
+            guard generation == libraryGeneration else { return }
             invalidateCache()
             // Reflect the committed transaction before reloading. In
             // particular, the store deletes an unbookmarked article when its
@@ -602,7 +623,7 @@ final class FeedReaderModel: ObservableObject {
                 message = "ブックマークは保存しましたが、保存済み記事の再読み込みに失敗しました: \(error.localizedDescription)"
             }
         } catch {
-            message = "ブックマークを保存できませんでした: \(error.localizedDescription)"
+            if generation == libraryGeneration { message = "ブックマークを保存できませんでした: \(error.localizedDescription)" }
         }
     }
 
@@ -625,8 +646,10 @@ final class FeedReaderModel: ObservableObject {
     func saveTranslation(_ translation: ArticleTranslation) async throws {
         guard libraryWritesAvailable else { throw FeedError.validationPending }
         guard let store else { throw FeedError.unavailable }
+        let generation = libraryGeneration
         invalidateCache()
         try await store.saveTranslation(translation)
+        guard generation == libraryGeneration else { throw FeedError.unavailable }
         invalidateCache()
         refreshSearchPreservingResults()
     }
@@ -690,7 +713,7 @@ final class FeedReaderModel: ObservableObject {
     }
 
     private func scheduleSearch(debounced: Bool) {
-        guard hasSearchQuery else { return }
+        guard hasSearchQuery, libraryFailure == nil else { return }
         if isPreparingSearch {
             isSearching = false
             searchPreparing = true
@@ -830,6 +853,7 @@ final class FeedReaderModel: ObservableObject {
             values = try await (loadedSubscriptions, loadedArticles, loadedBookmarks)
         } catch {
             guard generation == cacheGeneration else { return }
+            failLibraryRead(error)
             throw error
         }
         var history: [String: Date] = [:]
@@ -892,6 +916,29 @@ final class FeedReaderModel: ObservableObject {
 
     private func invalidateCache() {
         cacheGeneration &+= 1
+    }
+
+    private func failLibraryRead(_ error: Error) {
+        libraryGeneration &+= 1
+        invalidateCache()
+        libraryFailure = error.localizedDescription
+        initialized = false
+        isLoading = false
+        validationTask?.cancel()
+        preparationTask?.cancel()
+        isStartingPreparation = false
+        cancelRefresh()
+        searchGeneration &+= 1
+        searchTask?.cancel()
+        searchTask = nil
+        isSearching = false
+        isLoadingMoreSearchResults = false
+        bookmarkBusy.removeAll()
+        if ownsStore {
+            store = nil
+            searcher = injectedSearcher
+        }
+        message = "保存領域を利用できません: \(error.localizedDescription)"
     }
 
     func retrySearch() {

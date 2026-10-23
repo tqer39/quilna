@@ -311,6 +311,29 @@ final class FeedReaderModelTests: XCTestCase {
         }
     }
 
+    func testInjectedStoreSurvivesRowReadFailureAndExplicitRetry() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try Fixture()
+        let persisted = try FeedLibraryStore(directory: directory)
+        try await persisted.saveFetchedFeed(ParsedFeed(id: fixture.subscription.id, sourceURL: fixture.subscription.url,
+                                                      title: "Fixture", articles: [fixture.oldArticle]))
+        let injected = ReloadFailingFeedStore(store: persisted)
+        let unused = directory.appendingPathComponent("must-not-open")
+        let model = FeedReaderModel(dataDirectory: unused, store: injected, fetcher: UnchangedFetcher())
+        await model.initialize()
+        await injected.failReloadAfterNextBookmark()
+        await model.setBookmark(true, article: fixture.oldArticle)
+        XCTAssertNotNil(model.libraryFailure)
+        XCTAssertFalse(model.libraryWritesAvailable)
+        await model.initialize()
+        XCTAssertNil(model.libraryFailure)
+        XCTAssertTrue(model.libraryWritesAvailable)
+        XCTAssertEqual(model.articles, [fixture.oldArticle])
+        XCTAssertEqual(model.bookmarkedIDs, [fixture.oldArticle.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unused.path))
+    }
+
     func testUnbookmarkingSubscribedArticleRetainsArticleAndSelection() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
