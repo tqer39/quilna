@@ -92,6 +92,39 @@ Whether the owner's subscription/catalog permits adding pstack, or the same skil
 Third-party ports for Grok Build are not treated as official Grok Bot support.
 This work installed nothing and changed no settings; it remains a candidate for evaluation after identifying the required skills and versions.
 
+## Code search tools
+
+Checked on 2026-10-24. Use `rg` for filenames and literal/regular-expression searches.
+The repository pins [ast-grep](https://ast-grep.github.io/reference/cli) 0.51.0 in `mise.toml` for local structural search and compact code outlines.
+It complements `rg`; it is not a replacement for every search.
+
+```bash
+mise install ast-grep
+mise exec -- ast-grep outline --view digest harness/engine.go
+mise exec -- ast-grep run --lang go --pattern 'context.WithTimeout($CTX, $DURATION)' harness
+mise exec -- ast-grep outline --view digest apple/Sources/TextbookCore/ReadFirstFeedLibraryStore.swift
+```
+
+On macOS arm64, seven Go timeout-call locations agreed with `rg`.
+With two warmups and nine alternating direct-process runs, median elapsed times were 7.47 ms for `rg` and 11.43 ms for ast-grep.
+A synthetic multiline call matched structurally while comment/string lookalikes did not.
+One Swift file's outline was 764 UTF-8 bytes versus 6,488 source bytes; an outline omits implementation details.
+These observations do not measure development speed or model-token savings.
+
+Validate patterns against known matches: a Go selector with a single variadic placeholder returned zero here, while the fixed-arity example above found all seven calls.
+Swift optional chaining also needs its own pattern: `$RECEIVER.cancel()` and `$RECEIVER?.cancel()` together found 30 calls at the same start locations as `rg`.
+Cross-check unexpected empty results with `rg`, then read the relevant implementation and tests.
+Neither tool automatically grants access beyond a harness task's declared read paths.
+
+| Additional candidate | Current decision |
+| --- | --- |
+| [Probe](https://github.com/probelabs/probe) | Promising local CLI search returning complete syntax blocks without an embedding index. Reconsider if outlines plus targeted reads remain insufficient. Its model-backed agent mode is a separate capability; it was not enabled. |
+| [osgrep](https://github.com/Ryandonofrio3/osgrep) | Defer model/index setup until natural-language retrieval has a concrete benefit to measure. Not installed or benchmarked here. |
+| [mgrep](https://github.com/mixedbread-ai/mgrep) | Defer: its documented default workflow syncs files to a Mixedbread store. No login, background sync, or repository upload was enabled. |
+
+The tool was executed only on macOS; Linux/Windows execution remains unverified.
+No new MCP server, search daemon, or rewrite rule was enabled.
+
 ## Costs and open questions
 
 SaaS subscriptions, quotas, additional charges, macOS CI execution, and self-hosting infrastructure costs have not been estimated.

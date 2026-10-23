@@ -92,6 +92,39 @@ Cursorが配布・検証する開発用プラグイン／Agent Skills集で、Un
 第三者のGrok Build向け移植を、Grok Botの公式対応と混同しません。
 今回インストールや設定変更は行わず、必要なskillと対象版を確認してから評価する候補にします。
 
+## コード検索ツール
+
+2026-10-24に確認しました。ファイル名、文字列、正規表現の検索には`rg`を使います。
+構文検索と簡潔なコード一覧の取得には、`mise.toml`で[ast-grep](https://ast-grep.github.io/reference/cli) 0.51.0を固定しています。
+`rg`と併用し、検索すべてを置き換えるものとは扱いません。
+
+```bash
+mise install ast-grep
+mise exec -- ast-grep outline --view digest harness/engine.go
+mise exec -- ast-grep run --lang go --pattern 'context.WithTimeout($CTX, $DURATION)' harness
+mise exec -- ast-grep outline --view digest apple/Sources/TextbookCore/ReadFirstFeedLibraryStore.swift
+```
+
+macOS arm64で、Goのタイムアウト呼び出し7箇所が`rg`と一致しました。
+ウォームアップ2回の後、バイナリを直接起動する交互計測を9回行い、中央値は`rg`が7.47ms、ast-grepが11.43msでした。
+合成データの複数行呼び出しを構文検索で取得でき、コメント・文字列内の類似記述は除外できました。
+Swiftの1ファイルでは、ソース6,488 UTF-8バイトに対し一覧は764バイトでした。一覧には実装の詳細は含まれません。
+開発時間やモデルのトークン消費が減ったことを示す測定ではありません。
+
+パターンは既知の一致箇所と照合します。今回、Goのセレクターに可変長のプレースホルダーを1つ置くと0件になりましたが、上の固定引数数の例は7件を取得しました。
+SwiftのOptional chainingも別のパターンが必要で、`$RECEIVER.cancel()`と`$RECEIVER?.cancel()`を合わせると30件が見つかり、開始位置が`rg`と一致しました。
+想定外の0件は`rg`でも確認し、関連する実装とテストを読みます。
+いずれのツールも、ハーネスタスクに指定した読取範囲を自動で広げません。
+
+| 追加候補 | 現在の判断 |
+| --- | --- |
+| [Probe](https://github.com/probelabs/probe) | 埋め込み索引を作らず、構文に沿ったまとまりを返すローカルCLI検索の候補です。一覧と該当箇所の読取だけでは足りない場合に再検討します。モデルを使うエージェント機能は別の機能として扱い、有効にしていません。 |
+| [osgrep](https://github.com/Ryandonofrio3/osgrep) | 自然文で検索する効果を測る具体的な用途が出るまで、モデル・索引の導入を見送ります。今回はインストールも性能測定もしていません。 |
+| [mgrep](https://github.com/mixedbread-ai/mgrep) | 公式の標準手順はMixedbreadのストアへファイルを同期するため、導入を見送ります。ログイン、常駐同期、リポジトリのアップロードは有効にしていません。 |
+
+実行した環境はmacOSのみで、Linux・Windowsでの実行は未確認です。
+MCPサーバー、検索用の常駐プロセス、書換ルールは追加していません。
+
 ## 費用と未確認事項
 
 SaaSの契約、利用枠、追加料金、macOSのCI実行費、自己ホストの基盤費は未見積です。

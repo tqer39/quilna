@@ -1,6 +1,7 @@
 # Repository instructions
 
 - Preserve unrelated changes and verify the behavior affected by your work.
+- Use `rg` for text/file discovery; use `mise exec -- ast-grep outline` or structural patterns when code shape matters. See [search guidance](docs/harness-tools.md#code-search-tools).
 - Use matching skills in `.agents/skills/` when relevant, loading only the references needed for the current task.
 - Public documentation uses English `*.md` files and Japanese `*.ja.md` counterparts.
   This convention does not change the language of user conversations or the app UI.
