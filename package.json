@@ -55,6 +55,9 @@
         }
       },
       "markdown-it": "15.0.3"
+    },
+    "miniflare": {
+      "ws": "8.23.0"
     }
   },
   "engines": {
