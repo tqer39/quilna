@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const nodeMinimums = { 22: "22.23.4", 24: "24.22.1", 26: "26.12.1" };
+export const nodeMinimums = { 22: "22.23.4", 24: "24.22.1", 26: "26.15.1" };
 export const nodeEngineRange = Object.values(nodeMinimums)
   .map((v) => `^${v}`)
   .join(" || ");

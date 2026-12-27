@@ -5,8 +5,9 @@
 ## Runtime and certificate incident response
 
 The 2026-10-21 [Node.js security release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases) addresses the eMudhra CA incident and other runtime vulnerabilities.
-This repository selects [Node.js 26.12.1](https://nodejs.org/en/blog/release/v26.12.1) and [Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0), which includes X.509 security fixes.
-The Node security floors are 22.23.4, 24.22.1 and 26.12.1; new major lines need review.
+This repository selects [Node.js 26.15.1](https://nodejs.org/en/blog/release/v26.15.1) and [Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0), which includes X.509 security fixes.
+The Node security floors are 22.23.4, 24.22.1 and 26.15.1; new major lines need review.
+The 26 floor follows the 2026-12 [JSON.parse advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), which affects every earlier 26.x release but not 22 or 24.
 These are dated minimums, not a promise that future vulnerabilities are covered.
 
 No PHP runtime is declared here. The [PHP advisory](https://www.php.net/archive/2026.php) still requires separate action for any other PHP-hosted services.
