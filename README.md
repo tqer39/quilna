@@ -38,8 +38,8 @@ Use `npm run workers:local` to try Workers hosting with provider communication d
 
 ## Run locally
 
-Use the patched Node.js 26.15.0 configured in `mise.toml`, with npm.
-`package.json` also declares security minimums for maintained 22/24 release lines; CI uses 26.15.0.
+Use the patched Node.js 26.15.1 configured in `mise.toml`, with npm.
+`package.json` also declares security minimums for maintained 22/24 release lines; CI uses 26.15.1.
 The steps are the same on macOS, Windows, and Linux.
 
 ```bash

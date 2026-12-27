@@ -33,12 +33,13 @@ test("security minimums reject affected and unreviewed Node releases", () => {
     "24.21.0",
     "24.22.0",
     "26.8.2",
-    "26.12.0",
-    "26.12.1-rc.1",
+    "26.12.1",
+    "26.15.0",
+    "26.15.1-rc.1",
     "27.0.0",
   ])
     assert.equal(safeNode(version), false, version);
-  for (const version of ["22.23.4", "24.22.1", "26.12.1", "26.12.2", "26.13.0"])
+  for (const version of ["22.23.4", "24.22.1", "26.15.1", "26.15.2", "26.16.0"])
     assert.equal(safeNode(version), true, version);
 });
 
