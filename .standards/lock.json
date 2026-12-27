@@ -6,5 +6,5 @@
   "gitignoreSha256": "6615fd712894a7c41049576bebaf0663e228013ad0e08a0239438a88df6f4b08",
   "gitignoreUrl": "https://www.toptal.com/developers/gitignore/api/node,linux,macos,windows",
   "goVersion": "1.27.5",
-  "nodeVersion": "26.12.1"
+  "nodeVersion": "26.15.0"
 }

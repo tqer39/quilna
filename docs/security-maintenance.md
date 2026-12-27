@@ -5,7 +5,7 @@
 ## Runtime and certificate incident response
 
 The 2026-10-21 [Node.js security release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases) addresses the eMudhra CA incident and other runtime vulnerabilities.
-This repository selects [Node.js 26.12.1](https://nodejs.org/en/blog/release/v26.12.1) and [Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0), which includes X.509 security fixes.
+This repository selects [Node.js 26.15.0](https://nodejs.org/en/blog/release/v26.15.0) and [Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0), which includes X.509 security fixes.
 The Node security floors are 22.23.4, 24.22.1 and 26.12.1; new major lines need review.
 These are dated minimums, not a promise that future vulnerabilities are covered.
 

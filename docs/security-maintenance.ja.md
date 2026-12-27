@@ -5,7 +5,7 @@
 ## 実行環境と証明書のインシデント対応
 
 2026-10-21の[Node.jsセキュリティ更新](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases)は、eMudhra認証局の問題と実行環境の脆弱性に対処しています。
-本リポジトリでは[Node.js 26.12.1](https://nodejs.org/en/blog/release/v26.12.1)と、X.509のセキュリティ修正を含む[Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0)を選択しています。
+本リポジトリでは[Node.js 26.15.0](https://nodejs.org/en/blog/release/v26.15.0)と、X.509のセキュリティ修正を含む[Go 1.27.3](https://go.dev/doc/devel/release#go1.27.0)を選択しています。
 Nodeの最低版は22.23.4、24.22.1、26.12.1で、新しいメジャー系列にはレビューが必要です。
 これは確認日の最低版であり、将来の脆弱性への対処を保証するものではありません。
 
