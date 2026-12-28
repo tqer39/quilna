@@ -98,6 +98,35 @@ test("Renovate cannot silently restore automatic merges or delay vulnerability f
       p.packageRules = [];
     },
     (p) => {
+      p.packageRules = p.packageRules.filter(
+        (rule) => rule.matchPackageNames?.join() !== "*",
+      );
+    },
+    (p) => {
+      p.packageRules[0].automerge = true;
+    },
+    (p) => {
+      p.packageRules[0].matchUpdateTypes = ["minor"];
+    },
+    (p) => {
+      p.packageRules.at(-1).automerge = true;
+    },
+    (p) => {
+      p.packageRules.push({ matchPackageNames: ["vite"], automerge: true });
+    },
+    (p) => {
+      p.packageRules.push({
+        matchPackageNames: ["vite"],
+        minor: { automerge: true },
+      });
+    },
+    (p) => {
+      p.packageRules.push({
+        matchFileNames: ["package.json"],
+        extends: [":automergeAll"],
+      });
+    },
+    (p) => {
       p.ignoreScripts = false;
     },
     (p) => {
