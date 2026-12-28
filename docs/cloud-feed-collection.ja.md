@@ -96,7 +96,7 @@ Worker version `e0258954-546c-4312-a102-b04bc010eefc`へ100%のトラフィッ�
 公開後のmetadataで、認証Secret 3項目を含むbinding、runtime flag、asset経路の保持を確認し、DashboardのWorkers Free表示も確認しました。認証済みの読書画面で、クラウドの最終成功時刻がブラウザのコピーの時刻と分けて表示されました。
 読書画面を読み込まない間に、クラウドの成功時刻が01:50:16.857から02:05:17.052 JSTへ進み、画面を再表示した02:05:29.891より前に取得が完了していました。ブラウザのコピーは01:50のまま、クラウドの次回更新は02:20となりました。応答が変化しない場合も含め、読書画面が動いていない間のクラウド取得成功を直接確認できました。
 PCを実際に電源オフした状態、長期収集、別の実Googleアカウントの拒否は未検証です。
-認証情報の設定はDashboardへの直接入力から[1Password同期ワークフロー](onepassword-cloud-auth.ja.md)へ変更しています。上記2026-10-24の記録は変更前の状態です。
+認証Secretは現在、Dashboardへの直接入力やこのリポジトリのワークフローではなく、リポジトリの外の運用で設定しています。[認証Secretの管理場所](owner-only-setup.ja.md#認証secretの管理場所)を参照してください。上記の日付付きの記録は変更前の状態です。
 
 ## 有効化と検証
 
@@ -109,7 +109,7 @@ PCを実際に電源オフした状態、長期収集、別の実Googleアカウ
 `compatibility_flags=["global_fetch_strictly_public"]`を維持し、`global_fetch_private_origin`を有効にしないでください。`security:check`と`workers:build`は、追跡対象と存在するignoredの本人用設定について、環境別の上書きを含め、このフラグの欠落・競合を拒否します。
 本人限定設定で静的assetがWorkerを迂回する場合やpreview URLが有効な場合も拒否します。公開後は実際のフラグ・asset設定も確認してください。ローカルの検査では、その後のDashboard変更まで確認できません。
 Google Web clientのリダイレクトURIは`APP_ORIGIN + /api/auth/callback/google`の完全一致です。
-[1Password同期ワークフロー](onepassword-cloud-auth.ja.md)で、承認済みWorkerへ`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`BETTER_AUTH_SECRET`をSecretとして設定します。以後のデプロイでもこれらのbindingを保持してください。
+承認済みWorkerの`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`BETTER_AUTH_SECRET`は、[リポジトリの外の運用](owner-only-setup.ja.md#認証secretの管理場所)でSecretとして設定します。以後のデプロイでもこれらのbindingを保持してください。
 RSS収集にBYOK暗号鍵やLLMプロバイダーキーは不要です。実キー入力と実AI送信は無効のままです。
 verified emailの検証と認証migrationは[本人限定の認証設定](owner-only-setup.ja.md)を参照してください。
 

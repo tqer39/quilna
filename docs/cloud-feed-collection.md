@@ -96,7 +96,7 @@ The timestamp display was subsequently published from `1e37648b279bb08909cb3c162
 Post-deployment metadata confirmed unchanged bindings (including the three authentication secrets), runtime flags and asset routing; the Dashboard still showed Workers Free. The authenticated reader displayed the last cloud success separately from the browser's imported-copy timestamp.
 With the reader unloaded, cloud success advanced from 01:50:16.857 to 02:05:17.052 JST, before the page was reopened at 02:05:29.891. The browser's imported-copy timestamp stayed at 01:50 and the next cloud fetch became 02:20. This directly confirms a successful cloud fetch without the reader page running, including the unchanged-response case.
 Physical PC shutdown, long-running collection and rejection of another real Google account have not been verified.
-Authentication setup is now managed through the [1Password sync workflow](onepassword-cloud-auth.md), rather than manual secret entry in the dashboard. The dated 2026-10-24 record above describes the earlier state.
+Authentication secrets are now set by operations outside this repository, rather than manual entry in the dashboard or a workflow here. See [where authentication secrets are managed](owner-only-setup.md#where-authentication-secrets-are-managed). The dated records above describe the earlier state.
 
 ## Activation and validation
 
@@ -109,7 +109,7 @@ Keep `PRIVATE_DEV="true"`, `assets.run_worker_first=true` and `preview_urls=fals
 Keep `compatibility_flags=["global_fetch_strictly_public"]`; never enable `global_fetch_private_origin`. `security:check` and `workers:build` reject missing/conflicting routing flags in the tracked configs and any existing ignored owner configs, including environment overrides.
 These checks also reject owner-only configs that bypass the Worker for static assets or enable preview URLs. Verify the deployed flag/asset settings after publication; local validation does not inspect a later Dashboard edit.
 Set the Google Web client's exact redirect URI to `APP_ORIGIN + /api/auth/callback/google`.
-Use the [1Password sync workflow](onepassword-cloud-auth.md) to set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `BETTER_AUTH_SECRET` as secrets on the approved Worker. Preserve these bindings on subsequent deployments.
+`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `BETTER_AUTH_SECRET` are set as secrets on the approved Worker by [operations outside this repository](owner-only-setup.md#where-authentication-secrets-are-managed). Preserve these bindings on subsequent deployments.
 RSS collection does not require a BYOK encryption keyring or an LLM provider key. Real-key entry and live AI sending remain disabled.
 See [owner-only authentication](owner-only-setup.md) for verified-email enforcement and the auth migrations.
 
