@@ -33,7 +33,7 @@ Dev公開の承認とFreeの本人確認を受領し、専用資源の作成・�
 | --- | --- | --- |
 | APP_ORIGIN | 承認したHTTPS origin、末尾slashなし | Worker Variables |
 | GOOGLE_ALLOWED_EMAIL | `owner@example.invalid`（本人限定の認可） | Worker Variables |
-| GOOGLE_CLIENT_ID | Google Web OAuth clientのID | Worker Variables |
+| GOOGLE_CLIENT_ID | Google Web OAuth clientのID | Worker Secret |
 | GOOGLE_CLIENT_SECRET | そのWeb clientのsecret | Worker Secret |
 | BETTER_AUTH_SECRET | 32文字以上の十分な乱数、認証cookie/state保護 | Worker Secret |
 | BYOK_ENCRYPTION_KEYRING | LLMキー保存のAES-256用keyring | Worker Secret |
@@ -58,8 +58,16 @@ https://quilna.page/api/auth/callback/google
 Googleのtest users設定だけに依存せず、アプリ側でもverified emailを照合します。
 ID/secretは同じWeb clientの組み合わせを使います。callbackに別host/pathを混ぜません。
 
-secretは本人がCloudflare Dashboardの対象WorkerのVariables and Secretsへ直接安全に入力します。
-chat・repo・URL・logへ貼りません。この手順は実secretの生成/取得/設定を今回行った意味ではありません。
+### 認証Secretの管理場所
+
+このリポジトリは秘密の値を持たず、同期も行いません。
+`quilna-private` Workerの`GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET`、`BETTER_AUTH_SECRET`は、リポジトリの外の運用でSecretとして設定します。
+同期するワークフローやスクリプトをここに追加せず、Dashboardでも編集しません。
+デプロイでSecretのbindingを置き換えないよう、ignoredの本人用設定を含むWranglerの`vars`に`GOOGLE_CLIENT_ID`を含めません。
+`BETTER_AUTH_SECRET`を変更すると、既存のセッションが無効になります。
+ローカルの起動（`npm run dev`と`npm run workers:local`）に秘密の値は要りません。
+
+secretをchat・repo・URL・logへ貼りません。この手順は実secretの生成/取得/設定を今回行った意味ではありません。
 Better Auth secretとBYOK暗号鍵は別用途で、運営共通のLLMキーを設定する項目はありません。
 BYOK keyringはactive版と各版の32byte base64鍵を持つJSONです。backup/rotationも本人が管理します。
 設定例へ本物の鍵値を埋め込みません。本人のLLMキーは、安全性確認後にアプリの本人用設定画面へ入力します。

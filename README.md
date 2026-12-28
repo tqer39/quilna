@@ -52,6 +52,7 @@ Open <http://127.0.0.1:5173> in a browser.
 RSS refresh connects from the local acquisition process to the registered public HTTPS publisher.
 RSS articles and subscriptions use this browser's IndexedDB, without device synchronization.
 No AI API, real account connection or new cloud deployment is enabled.
+Local startup needs no secret values. This repository does not sync secrets; the deployed Worker's authentication secrets are [managed outside it](docs/owner-only-setup.md#where-authentication-secrets-are-managed).
 The following keyboard controls and answer history belong to the demo lesson in Settings.
 Press N for the next block and P for the previous block; uppercase also works. These shortcuts are inactive in inputs and term dialogs.
 The "N: next / P: previous" checkbox disables single-character shortcuts. If saving the setting fails, it applies only to the current tab.

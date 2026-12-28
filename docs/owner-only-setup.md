@@ -37,7 +37,7 @@ No shared settings across all Workers were changed. Google client/secret configu
 | --- | --- | --- |
 | APP_ORIGIN | Approved HTTPS origin without a trailing slash | Worker Variables |
 | GOOGLE_ALLOWED_EMAIL | `owner@example.invalid` (owner-only authorization) | Worker Variables |
-| GOOGLE_CLIENT_ID | Google Web OAuth client ID | Worker Variables |
+| GOOGLE_CLIENT_ID | Google Web OAuth client ID | Worker Secret |
 | GOOGLE_CLIENT_SECRET | That Web client's secret | Worker Secret |
 | BETTER_AUTH_SECRET | Strong random value of at least 32 characters; protects authentication cookies/state | Worker Secret |
 | BYOK_ENCRYPTION_KEYRING | AES-256 keyring for LLM key storage | Worker Secret |
@@ -62,8 +62,16 @@ If the consent screen is prepared in Testing mode, register only the owner as a 
 The application checks verified email too, rather than relying solely on Google's test-users setting.
 Use the ID/secret pair from the same Web client. Do not mix a different host/path into the callback.
 
-The owner enters secrets directly and securely in Cloudflare Dashboard, under the target Worker's Variables and Secrets.
-Do not paste them into chat/repositories/URLs/logs. These instructions do not mean real secrets were generated, retrieved, or configured in this work.
+### Where authentication secrets are managed
+
+This repository does not hold or sync secret values.
+Operations outside this repository set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `BETTER_AUTH_SECRET` as secrets on the `quilna-private` Worker.
+Do not add a workflow or script that syncs them here, or edit them in the dashboard.
+Omit `GOOGLE_CLIENT_ID` from Wrangler `vars`, including ignored owner configs, so that deployments do not replace its secret binding.
+Changing `BETTER_AUTH_SECRET` invalidates existing sessions.
+Local startup (`npm run dev` and `npm run workers:local`) needs no secret values.
+
+Do not paste secrets into chat/repositories/URLs/logs. These instructions do not mean real secrets were generated, retrieved, or configured in this work.
 The Better Auth secret and BYOK encryption key serve separate purposes; there is no setting for a shared operator-owned LLM key.
 The BYOK keyring is JSON containing the active version and a 32-byte base64 key for each version. The owner also manages backups/rotation.
 Never embed real keys in examples. The owner's LLM keys belong in the application's owner settings after safety verification.
