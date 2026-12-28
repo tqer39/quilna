@@ -3,7 +3,6 @@
   "extends": ["github>tqer39/renovate-config:renovate.json5"],
   "automerge": false,
   "platformAutomerge": false,
-  "dependencyDashboard": { "enabled": true },
   "ignoreScripts": true,
   "ignorePlugins": true,
   "vulnerabilityAlerts": {
@@ -14,6 +13,7 @@
     "prCreation": "immediate"
   },
   "packageRules": [
+    { "matchPackageNames": ["*"], "automerge": false },
     {
       "description": "dev-standards の生成物は state.json と照合されるので、直接は更新しない",
       "matchFileNames": [
@@ -28,7 +28,6 @@
       "description": "正本の更新後に dev-standards の再生成が必要なので、自動マージしない",
       "matchFileNames": [".standards/mise.project.toml"],
       "automerge": false
-    },
-    { "matchPackageNames": ["*"], "automerge": false }
+    }
   ]
 }

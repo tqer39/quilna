@@ -106,13 +106,29 @@ export function inspectPolicy({ npmrc, lock, workflows, environment = {} }) {
 
 export function inspectRenovate(config) {
   const errors = [];
-  const lastRule = config.packageRules?.at(-1);
+  const rules = config.packageRules ?? [];
+  const catchAll = rules.findLastIndex(
+    (rule) =>
+      Object.keys(rule).sort().join() === "automerge,matchPackageNames" &&
+      rule.matchPackageNames.join() === "*" &&
+      rule.automerge === false,
+  );
+  // Later rules win, so only path rules that cannot enable merging may follow.
+  // dev-standards requires its managed-file rules to stay last.
+  const laterKeys = ["automerge", "description", "enabled", "matchFileNames"];
+  const laterRulesAreSafe = rules
+    .slice(catchAll + 1)
+    .every(
+      (rule) =>
+        Object.keys(rule).every((key) => laterKeys.includes(key)) &&
+        (rule.automerge ?? false) === false,
+    );
   if (
     !config.extends?.includes("github>tqer39/renovate-config:renovate.json5") ||
     config.automerge !== false ||
     config.platformAutomerge !== false ||
-    lastRule?.automerge !== false ||
-    lastRule?.matchPackageNames?.join() !== "*"
+    catchAll === -1 ||
+    !laterRulesAreSafe
   )
     errors.push(
       "Renovate must use the shared preset with manually reviewed updates",
