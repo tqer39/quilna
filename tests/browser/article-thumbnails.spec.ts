@@ -325,3 +325,107 @@ test("一覧を一気に送っても、通り過ぎた行の画像は要求し�
   await expect(rows.last().locator(thumbnails)).toHaveAttribute("src", stored);
   expect(requested.length - before).toBeLessThan(20);
 });
+
+/** 取得処理だけを読み込み、応答の時点と見える行をページ内で直接決める。 */
+async function loader(page: Page, count: number) {
+  await page.route("**/__thumbnail_loader", (route) =>
+    route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+  );
+  await page.goto("/__thumbnail_loader");
+  await page.evaluate(
+    async ({ count, png }) => {
+      const requests: string[] = [],
+        release: (() => void)[] = [];
+      window.fetch = (_input, init) =>
+        new Promise((resolve, reject) => {
+          requests.push(JSON.parse(String(init!.body)).url);
+          init!.signal!.addEventListener("abort", () =>
+            reject(init!.signal!.reason),
+          );
+          release.push(() =>
+            resolve(new Response(JSON.stringify({ image: png }))),
+          );
+        });
+      const path = "/src/article-thumbnail-loader.ts";
+      const { loadThumbnail } = await import(path);
+      const hosts = Array.from({ length: count }, (_, i) => {
+        const host = document.createElement("span");
+        host.style.cssText = "display:none;width:20px;height:20px";
+        document.body.append(host);
+        loadThumbnail(host, `https://publisher.example.org/${i}.png`);
+        return host;
+      });
+      const show = (...indexes: number[]) =>
+        hosts.forEach((host, i) => {
+          host.style.display = indexes.includes(i) ? "inline-block" : "none";
+        });
+      Object.assign(window, { loader: { requests, release, hosts, show } });
+    },
+    { count, png },
+  );
+}
+type Loader = {
+  requests: string[];
+  release: (() => void)[];
+  hosts: HTMLElement[];
+  show: (...indexes: number[]) => void;
+};
+
+test("表示が変わり続ける間は、別の取得が終わっても次の取得を始めない", async ({
+  page,
+}) => {
+  await loader(page, 24);
+  const moving = await page.evaluate(async () => {
+    const { requests, release, show } = (
+      window as unknown as { loader: Loader }
+    ).loader;
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    show(0, 1);
+    while (requests.length < 2) await wait(10);
+    for (let i = 0; i < 20; i++) {
+      show(i + 2, i + 3);
+      await wait(20);
+      release.shift()?.();
+    }
+    return requests.length;
+  });
+  expect(moving).toBe(2);
+  const requests = await page.evaluate(async () => {
+    const { requests, release, hosts } = (
+      window as unknown as { loader: Loader }
+    ).loader;
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    while (requests.length < 4) await wait(10);
+    for (const done of release.splice(0)) done();
+    while (!hosts[21].firstChild || !hosts[22].firstChild) await wait(10);
+    return requests;
+  });
+  // 止まった時点で見えている2件だけを取得する。
+  expect(requests.slice(2)).toEqual([base + "/21.png", base + "/22.png"]);
+});
+
+test("表示が落ち着いていれば、取得が終わるとすぐ次の取得を始める", async ({
+  page,
+}) => {
+  await loader(page, 12);
+  const typical = await page.evaluate(async () => {
+    const { requests, release, show } = (
+      window as unknown as { loader: Loader }
+    ).loader;
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    show(...Array.from({ length: 12 }, (_, i) => i));
+    while (requests.length < 2) await wait(5);
+    await wait(150);
+    const gaps: number[] = [];
+    while (requests.length < 12) {
+      const before = requests.length,
+        start = performance.now();
+      release.shift()!();
+      while (requests.length === before) await wait(1);
+      gaps.push(performance.now() - start);
+    }
+    // 端末の一時的な遅れを除くため、中央の値で比べる。
+    return gaps.sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+  });
+  expect(typical).toBeLessThan(80);
+});

@@ -17,11 +17,17 @@ let observer: IntersectionObserver | undefined;
 let paused: ReturnType<typeof setTimeout> | undefined;
 let settling: ReturnType<typeof setTimeout> | undefined;
 
+function forget(host: HTMLElement) {
+  observer?.unobserve(host);
+  targets.delete(host);
+  return visible.delete(host);
+}
+
 function settle(host: HTMLElement) {
   const url = targets.get(host);
   const data = url === undefined ? undefined : cache.get(url);
   if (data === undefined) return;
-  clearThumbnail(host);
+  forget(host);
   if (data) host.replaceChildren(thumbnailImage(data));
 }
 
@@ -67,7 +73,7 @@ async function load(url: string) {
 
 function pump() {
   for (const host of visible) {
-    if (paused || loading.size >= concurrency) return;
+    if (paused || settling || loading.size >= concurrency) return;
     const url = targets.get(host)!;
     if (!loading.has(url)) void load(url);
   }
@@ -80,6 +86,7 @@ function pump() {
 function refresh() {
   clearTimeout(settling);
   settling = setTimeout(() => {
+    settling = undefined;
     const needed = new Set(Array.from(visible, (host) => targets.get(host)));
     for (const [url, controller] of loading)
       if (!needed.has(url)) {
@@ -99,9 +106,7 @@ export function thumbnailImage(data: string) {
 }
 
 export function clearThumbnail(host: HTMLElement) {
-  observer?.unobserve(host);
-  targets.delete(host);
-  if (visible.delete(host)) refresh();
+  if (forget(host)) refresh();
 }
 
 /** 行が表示範囲にある間だけ取得の対象にする。範囲を出た行は待ち行列から外れる。 */
