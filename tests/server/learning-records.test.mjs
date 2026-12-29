@@ -317,7 +317,7 @@ test("save はその記録だけを commit して push し、失敗しても記�
   assert.match(command(root, ["save", "sample"], "{").stderr, /JSON/);
   const local = command(root, ["save", "sample"], input(1));
   assert.equal(local.status, 0);
-  assert.match(local.stdout, /追加 a1[\s\S]*commit できませんでした/);
+  assert.match(local.stdout, /追加 a1[\s\S]*commit と push をしていません/);
 
   execFileSync("git", ["init", "-q", "--bare", remote]);
   git("init", "-q", "-b", "main");
@@ -347,4 +347,56 @@ test("save はその記録だけを commit して push し、失敗しても記�
   );
   assert.equal(git("rev-parse", "HEAD"), git("rev-parse", "origin/main"));
   assert.equal(readRecord(root, "sample").attempts.length, 3);
+});
+
+test("別の Git リポジトリの中の普通のフォルダでは、親に commit も push もしない", (t) => {
+  const parent = folder(t),
+    remote = folder(t),
+    root = join(parent, "private-learning");
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
+  git(remote, "init", "-q", "--bare", "-b", "main");
+  git(parent, "init", "-q", "-b", "main");
+  git(parent, "config", "user.name", "Test");
+  git(parent, "config", "user.email", "test@example.org");
+  git(parent, "config", "commit.gpgsign", "false");
+  git(parent, "config", "core.hooksPath", "/dev/null");
+  git(parent, "commit", "-q", "--allow-empty", "-m", "initial");
+  git(parent, "remote", "add", "origin", remote);
+  git(parent, "push", "-q", "-u", "origin", "main");
+  put(root, fixture());
+  const state = () => [
+    git(parent, "rev-parse", "HEAD"),
+    git(remote, "rev-parse", "main"),
+    git(parent, "diff", "--cached", "--name-only"),
+  ];
+  const before = state();
+  const saved = command(
+    root,
+    ["save", "sample"],
+    JSON.stringify(patch(1, { attempts: [answer] })),
+  );
+  assert.deepEqual(state(), before);
+  assert.equal(saved.status, 0);
+  assert.match(saved.stdout, /保存しました[\s\S]*注意: .*Git リポジトリの最上位/);
+  assert.equal(readRecord(root, "sample").attempts[0].answer, answer.answer);
+});
+
+test("検査のエラーに、入力された文字列を出さない", (t) => {
+  const marker = "個人の目印",
+    root = folder(t, fixture());
+  for (const [input, location] of [
+    [{ ...patch(1), [marker]: 1 }, "全体"],
+    [patch(1, { attempts: [{ ...answer, [marker]: 1 }] }), "add.attempts.0"],
+    [patch(1, { attempts: [{ ...answer, questionId: marker }] }), "questionId"],
+    [patch(1, {}, { retryOn: marker }), "retryOn"],
+  ])
+    assert.throws(
+      () => saveRecord(root, "sample", input),
+      ({ message }) => !message.includes(marker) && message.includes(location),
+    );
+  put(root, fixture("sample", { [marker]: 1 }));
+  const shown = command(root, ["show"]);
+  assert.match(shown.stdout, /読めない記録: 記録 sample[\s\S]*知らないキー/);
+  assert.doesNotMatch(shown.stdout + shown.stderr, RegExp(marker));
 });

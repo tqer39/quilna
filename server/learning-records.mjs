@@ -149,12 +149,20 @@ const patchSchema = z.strictObject({
   retryOn: retryOn.optional(),
 });
 
+// Zod の文は未知のキー名などの入力を含むので、決まった文に置き換える。
+const issueText = {
+  unrecognized_keys: "知らないキーがある",
+  invalid_type: "値がないか、型が違う",
+  too_small: "短すぎるか、小さすぎる",
+  too_big: "長すぎるか、大きすぎる",
+};
 function parse(schema, value, label) {
   const result = schema.safeParse(value);
   if (result.success) return result.data;
-  const issues = result.error.issues
-    .slice(0, 10)
-    .map((i) => `- ${i.path.join(".") || "全体"}: ${i.message}`);
+  const issues = result.error.issues.slice(0, 10).map((i) => {
+    const message = i.code === "custom" ? i.message : issueText[i.code];
+    return `- ${i.path.join(".") || "全体"}: ${message ?? "形が違う"}`;
+  });
   throw Error(`${label}の形式を確認できません。\n${issues.join("\n")}`);
 }
 

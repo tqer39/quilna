@@ -19,13 +19,13 @@ function learningRoot() {
   if (!value || !isAbsolute(value)) throw Error(usage);
   let root;
   try {
-    root = realpathSync(value);
+    root = realpathSync.native(value);
   } catch {
     throw Error("QUILNA_LEARNING_DIR のフォルダがありません。");
   }
   // 公開リポジトリの中に個人の記録を作らせない。
   const inside = relative(
-    realpathSync(fileURLToPath(new URL("..", import.meta.url))),
+    realpathSync.native(fileURLToPath(new URL("..", import.meta.url))),
     root,
   );
   if (!isAbsolute(inside) && inside !== ".." && !inside.startsWith(".." + sep))
@@ -53,9 +53,21 @@ function share(root, id) {
   const git = (...args) =>
     execFileSync("git", ["-C", root, ...args], {
       env: { ...env, GIT_TERMINAL_PROMPT: "0" },
-      stdio: "ignore",
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
       timeout: 30_000,
     });
+  // git は親のフォルダもたどる。別のリポジトリに個人の記録を入れない。
+  let top;
+  try {
+    top = realpathSync.native(
+      git("rev-parse", "--show-toplevel").replace(/\r?\n$/, ""),
+    );
+  } catch {
+    // Git の外では rev-parse が失敗する。下の警告にまとめる。
+  }
+  if (top !== root)
+    return "注意: 学習フォルダが Git リポジトリの最上位ではないので、commit と push をしていません。記録はこの Mac に残っています。";
   const paths = [
     "--",
     `records/${id}`,

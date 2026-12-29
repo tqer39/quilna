@@ -65,4 +65,4 @@ The tool assigns row IDs and timestamps. Unknown keys are refused.
 - The new file replaces the old one only after it is completely written. If a save is killed midway, the previous record stays, and the next save names the leftover `.record.json.tmp` file to delete.
 - The level of understanding is calculated from grades and results and is never stored.
 
-After writing, `save` commits only `records/<id>` in the private folder and tries to push it. A Git failure is reported, but the saved record stays on disk.
+After writing, `save` commits only `records/<id>` in the private folder and tries to push it. If that folder is not the top level of its own Git repository, it neither commits nor pushes, so records never enter a parent repository; it does not check whether the remote is private. A skipped or failed Git step is reported, but the saved record stays on disk.
