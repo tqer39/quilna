@@ -198,6 +198,7 @@ export async function fetchPublicFeed(
     allowIcon = false,
     allowImage = false,
     validators,
+    signal: cancelled,
   } = {},
 ) {
   if (
@@ -217,6 +218,12 @@ export async function fetchPublicFeed(
     controller.abort();
     rejectDeadline(Error("feed-timeout"));
   }, timeout);
+  const cancel = () => {
+    controller.abort();
+    rejectDeadline(Error("feed-cancelled"));
+  };
+  cancelled?.addEventListener("abort", cancel, { once: true });
+  if (cancelled?.aborted) cancel();
   try {
     return await Promise.race([
       deadline,
@@ -286,12 +293,14 @@ export async function fetchPublicFeed(
     ]);
   } finally {
     clearTimeout(timer);
+    cancelled?.removeEventListener("abort", cancel);
   }
 }
 
 export function feedMiddleware({
   fetchFeed = fetchPublicFeed,
-  fetchImage = (url) => fetchPublicFeed(url, { allowImage: true }),
+  fetchImage = (url, _validators, signal) =>
+    fetchPublicFeed(url, { allowImage: true, signal }),
   fetchIcon = (url) =>
     fetchPublicFeed(new URL("/favicon.ico", url).href, { allowIcon: true }),
   fetchSource = (url, validators) =>
@@ -323,6 +332,9 @@ export function feedMiddleware({
     if (active >= 6) return send(429, { error: "busy" });
     active++;
     const timer = setTimeout(() => req.destroy(), 15000);
+    // 一覧から外れた画像の要求が取り消されたら、受付の枠もすぐに空ける。
+    const closed = new AbortController();
+    res.on("close", () => closed.abort());
     try {
       const chunks = [];
       let size = 0;
@@ -359,7 +371,7 @@ export function feedMiddleware({
             : body.discover === true
               ? fetchSource
               : fetchFeed
-      )(body.url, body.validators);
+      )(body.url, body.validators, closed.signal);
       return send(200, result);
     } catch (error) {
       if (!res.destroyed) {

@@ -5,15 +5,17 @@ import { el } from "./ui";
 // ブラウザの <img> に外部のURLを渡すと、転送先を確かめられない。
 const concurrency = 2;
 const pause = 10_000;
+const settleDelay = 100;
 const maxDimension = 480;
 const cacheLimit = 200;
 /** 取得できない画像は null として覚え、行を表示するたびに要求しない。 */
 const cache = new Map<string, string | null>();
-const loading = new Set<string>();
+const loading = new Map<string, AbortController>();
 const targets = new WeakMap<Element, string>();
 const visible = new Set<HTMLElement>();
 let observer: IntersectionObserver | undefined;
 let paused: ReturnType<typeof setTimeout> | undefined;
+let settling: ReturnType<typeof setTimeout> | undefined;
 
 function settle(host: HTMLElement) {
   const url = targets.get(host);
@@ -24,9 +26,15 @@ function settle(host: HTMLElement) {
 }
 
 async function load(url: string) {
-  loading.add(url);
+  const controller = new AbortController();
+  loading.set(url, controller);
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(16_000),
+  ]);
   try {
-    const response = await requestImage(url, AbortSignal.timeout(16_000), true);
+    const response = await requestImage(url, signal, true);
+    signal.throwIfAborted();
     if (response.status === 429) {
       clearTimeout(paused);
       paused = setTimeout(() => {
@@ -38,16 +46,22 @@ async function load(url: string) {
     const image = response.ok
       ? await decodeImage(response).catch(() => null)
       : null;
+    // 取り消しや時間切れで読み終えられなかった画像を、取得不可として覚えない。
+    signal.throwIfAborted();
     cache.set(url, (image && encodeImage(image, maxDimension)?.data) ?? null);
     if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
   } catch {
     // 通信の失敗は覚えず、次に表示範囲へ入ったときに取り直す。
-    for (const host of visible)
-      if (targets.get(host) === url) visible.delete(host);
+    if (!controller.signal.aborted)
+      for (const host of visible)
+        if (targets.get(host) === url) visible.delete(host);
   } finally {
-    loading.delete(url);
-    for (const host of [...visible]) settle(host);
-    pump();
+    // 取り消した後に同じ画像を取り直していたら、その要求には触れない。
+    if (loading.get(url) === controller) {
+      loading.delete(url);
+      for (const host of [...visible]) settle(host);
+      pump();
+    }
   }
 }
 
@@ -57,6 +71,23 @@ function pump() {
     const url = targets.get(host)!;
     if (!loading.has(url)) void load(url);
   }
+}
+
+/**
+ * 見えている行がどれも必要としない取得を取り消し、空いた枠で次を始める。
+ * 流し読みの途中で取り消しと再要求を繰り返さないよう、表示が落ち着くのを待つ。
+ */
+function refresh() {
+  clearTimeout(settling);
+  settling = setTimeout(() => {
+    const needed = new Set(Array.from(visible, (host) => targets.get(host)));
+    for (const [url, controller] of loading)
+      if (!needed.has(url)) {
+        loading.delete(url);
+        controller.abort();
+      }
+    pump();
+  }, settleDelay);
 }
 
 export function thumbnailImage(data: string) {
@@ -70,7 +101,7 @@ export function thumbnailImage(data: string) {
 export function clearThumbnail(host: HTMLElement) {
   observer?.unobserve(host);
   targets.delete(host);
-  visible.delete(host);
+  if (visible.delete(host)) refresh();
 }
 
 /** 行が表示範囲にある間だけ取得の対象にする。範囲を出た行は待ち行列から外れる。 */
@@ -85,7 +116,7 @@ export function loadThumbnail(host: HTMLElement, url: string) {
         settle(host);
       } else visible.delete(host);
     }
-    pump();
+    refresh();
   });
   observer.observe(host);
 }

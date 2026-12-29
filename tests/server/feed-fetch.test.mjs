@@ -443,3 +443,56 @@ test("local feed API accepts six simultaneous requests and refuses the next one"
   for (const response of await Promise.all(accepted))
     assert.equal(response.status, 200);
 });
+
+test("a cancelled image request stops the acquisition and frees its place", async (t) => {
+  let started = 0,
+    stopped = 0;
+  const middleware = feedMiddleware({
+    fetchImage: (url, _validators, signal) =>
+      fetchPublicFeed(url, {
+        allowImage: true,
+        signal,
+        resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+        send: (_url, _address, active) =>
+          new Promise((_, reject) => {
+            started++;
+            active.addEventListener("abort", () => {
+              stopped++;
+              reject(active.reason);
+            });
+          }),
+      }),
+    fetchFeed: async (url) => ({ url }),
+  });
+  const server = createServer((req, res) => {
+    void middleware(req, res, () => res.end());
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const post = (body, signal) =>
+    fetch(`${origin}/api/feeds/fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify(body),
+      signal,
+    });
+  const until = async (done) => {
+    for (let i = 0; i < 200 && !done(); i++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(done());
+  };
+  const controller = new AbortController();
+  const image = { url: "https://news.example.org/cover.png", image: true };
+  const pending = Array.from({ length: 6 }, () =>
+    post(image, controller.signal).catch((error) => error.name),
+  );
+  await until(() => started === 6);
+  controller.abort();
+  assert.deepEqual(new Set(await Promise.all(pending)), new Set(["AbortError"]));
+  await until(() => stopped === 6);
+  assert.equal(
+    (await post({ url: "https://feeds.example.org/rss" })).status,
+    200,
+  );
+});

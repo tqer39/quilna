@@ -241,3 +241,87 @@ test("ページを送ったら、前のページのサムネイルを監視し�
     ),
   ).toBe(0);
 });
+
+for (const move of ["スクロール", "ページの切り替え"])
+  test(`遅い画像を待つ間に${move}をしたら、取り消して新しい行をすぐ取得する`, async ({
+    page,
+  }) => {
+    const requested: string[] = [];
+    let slow = true;
+    const { rows } = await open(
+      page,
+      Array.from({ length: 60 }, (_, i) => `${base}/${i}.png`),
+      async (url) => {
+        requested.push(url);
+        // 応答しないまま、画面側の取り消しだけで枠が空くことを確かめる。
+        if (slow) await new Promise(() => {});
+        return { json: { url, image: png } };
+      },
+    );
+    await page.evaluate(() => scrollTo(0, 0));
+    await expect.poll(() => requested.length).toBeGreaterThanOrEqual(2);
+    await page.waitForTimeout(300);
+    const held = requested.slice(-2);
+    slow = false;
+    if (move === "スクロール") await rows.last().scrollIntoViewIfNeeded();
+    else
+      await page
+        .getByRole("button", { name: "次の50件", exact: true })
+        .click();
+    if (move !== "スクロール") {
+      await expect(rows).toHaveCount(10);
+      await rows.last().scrollIntoViewIfNeeded();
+    }
+    await expect(rows.last().locator(thumbnails)).toHaveAttribute(
+      "src",
+      stored,
+      { timeout: 3_000 },
+    );
+    if (move !== "スクロール")
+      await page
+        .getByRole("button", { name: "前の50件", exact: true })
+        .click();
+    // 取り消しは失敗として覚えず、再び見えたら取り直す。
+    for (const url of held) {
+      const name = `記事${/(\d+)\.png$/.exec(url)![1]}`;
+      const row = rows.filter({
+        has: page.getByRole("button", { name, exact: true }),
+      });
+      await row.scrollIntoViewIfNeeded();
+      await expect(row.locator(thumbnails)).toHaveAttribute("src", stored, {
+        timeout: 3_000,
+      });
+      expect(requested.filter((item) => item === url)).toHaveLength(2);
+    }
+  });
+
+test("一覧を一気に送っても、通り過ぎた行の画像は要求しない", async ({
+  page,
+}) => {
+  const requested: string[] = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const { rows } = await open(
+    page,
+    Array.from({ length: 50 }, (_, i) => `${base}/${i}.png`),
+    async (url) => {
+      requested.push(url);
+      await gate;
+      return { json: { url, image: png } };
+    },
+  );
+  await expect.poll(() => requested.length).toBeGreaterThanOrEqual(2);
+  await page.waitForTimeout(300);
+  const before = requested.length;
+  await page.evaluate(async () => {
+    const end = document.documentElement.scrollHeight;
+    for (let top = 0; top < end; top += 200) {
+      scrollTo(0, top);
+      await new Promise((done) => requestAnimationFrame(done));
+    }
+  });
+  release();
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last().locator(thumbnails)).toHaveAttribute("src", stored);
+  expect(requested.length - before).toBeLessThan(20);
+});
