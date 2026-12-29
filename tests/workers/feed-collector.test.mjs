@@ -491,3 +491,60 @@ test("collection can be stopped or trimmed while an earlier X source is still sa
     [saved],
   );
 });
+
+test("a source that redirects to X reports the refusal and is not retried while others continue", async () => {
+  const redirecting = "https://news.example.org/rss";
+  const fetched = [];
+  const f = fixture({
+    fetchFeed: async (address) => {
+      fetched.push(address);
+      if (address === redirecting) throw Error("x-access-blocked");
+      return { url: address, xml };
+    },
+  });
+  await f.collector.configure({
+    expectedRevision: 0,
+    interval: 15,
+    urls: [redirecting],
+  });
+  await f.collector.alarm();
+  const refused = await f.collector.status();
+  assert.equal(refused.feeds[0].error, "x-access-blocked");
+  assert.equal(f.storage.data.has("alarm"), false);
+  await f.collector.configure({
+    expectedRevision: 1,
+    interval: 15,
+    urls: [redirecting, url],
+  });
+  for (let i = 0; i < 3; i++) {
+    await f.restart().alarm();
+    f.advance(60 * 60_000);
+  }
+  assert.deepEqual(fetched, [redirecting, url, url, url]);
+  // 登録し直すと、転送をやめた配信元を改めて確かめられる。
+  await f.collector.configure({ expectedRevision: 2, interval: 15, urls: [url] });
+  await f.collector.configure({
+    expectedRevision: 3,
+    interval: 15,
+    urls: [redirecting],
+  });
+  await f.collector.alarm();
+  assert.equal(fetched.at(-1), redirecting);
+});
+
+test("thumbnail requests have their own limit and cannot use up article requests", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_target, init) =>
+    init.headers.Accept.startsWith("image/")
+      ? new Response(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : new Response(xml, { headers: { "Content-Type": "text/xml" } }),
+  );
+  const f = fixture();
+  const cover = "https://news.example.org/cover.png";
+  const thumbnail = { url: cover, image: true, thumbnail: true };
+  for (let i = 0; i < 20; i++)
+    assert.match((await f.collector.source(thumbnail)).image, /^data:image/);
+  await assert.rejects(f.collector.source(thumbnail), /rate-limit/);
+  for (let i = 0; i < 20; i++) await f.collector.source({ url });
+  await assert.rejects(f.collector.source({ url }), /rate-limit/);
+  await assert.rejects(f.collector.source({ url, thumbnail: true }));
+});

@@ -3,6 +3,7 @@ import { hash } from "./crypto.mjs";
 import { cloudFeedURL, cloudFetchURL, fetchCloudFeed } from "./feed-fetch.mjs";
 import { validSourceValidators } from "../src/http-validators.mjs";
 import { ArticlePrefetch } from "./article-prefetch.mjs";
+import { xAccessBlocked } from "../src/x-access.mjs";
 
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const feedSchema = z
@@ -62,6 +63,8 @@ const configSchema = z
   })
   .strict();
 const stateKey = "rss:state";
+// 再試行しても結果は同じなので、登録し直すまで取得しない。
+const refused = (feed) => feed.error === xAccessBlocked;
 const partKey = (id, part) => `rss:snapshot:${id}:${part}`;
 const byteLength = (value) =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
@@ -105,15 +108,12 @@ export class FeedCollector {
       await tx.deleteAlarm();
       return;
     }
-    await tx.setAlarm(
-      Math.max(
-        this.now() + 1000,
-        Math.min(
-          ...state.feeds.map((f) => f.nextAt),
-          state.articles ? await this.prefetch.nextAt(tx) : Infinity,
-        ),
-      ),
+    const next = Math.min(
+      ...state.feeds.filter((f) => !refused(f)).map((f) => f.nextAt),
+      state.articles ? await this.prefetch.nextAt(tx) : Infinity,
     );
+    if (next === Infinity) await tx.deleteAlarm();
+    else await tx.setAlarm(Math.max(this.now() + 1000, next));
   }
   async summary(state, reader) {
     return {
@@ -153,13 +153,20 @@ export class FeedCollector {
         discover: z.boolean().optional(),
         image: z.boolean().optional(),
         icon: z.boolean().optional(),
+        thumbnail: z.boolean().optional(),
         validators: z.custom(validSourceValidators).optional(),
       })
       .strict()
+      .refine((v) => !v.thumbnail || v.image)
       .parse(input);
     cloudFetchURL(request.url, this.blockedHosts);
     await this.storage.transaction(async (tx) => {
-      const key = request.icon ? "rss:icon-requests" : "rss:requests";
+      // 一覧のサムネイルが、記事やRSSを取得する枠を使い切らないように分ける。
+      const key = request.icon
+        ? "rss:icon-requests"
+        : request.thumbnail
+          ? "rss:thumbnail-requests"
+          : "rss:requests";
       const recent = ((await tx.get(key)) ?? []).filter(
         (time) => time > this.now() - 60_000,
       );
@@ -264,7 +271,7 @@ export class FeedCollector {
         return [];
       }
       const due = state.feeds
-        .filter((feed) => feed.nextAt <= this.now())
+        .filter((feed) => !refused(feed) && feed.nextAt <= this.now())
         .slice(0, 2);
       // Persist a recovery alarm before any network operation. Re-delivery or
       // process death cannot start the same feed again during this lease.
@@ -300,8 +307,11 @@ export class FeedCollector {
           digest = await hash(result.url + "\n" + result.xml);
           if (ticket.articles && digest !== ticket.articleDigest)
             links = await this.prefetch.scan(result.xml, result.url);
-        } catch {
-          failure = "feed-fetch-failed";
+        } catch (error) {
+          failure =
+            error?.message === xAccessBlocked
+              ? xAccessBlocked
+              : "feed-fetch-failed";
         }
         await this.transaction(async (state, tx) => {
           const feed = state.feeds.find((item) => item.url === ticket.url);
@@ -312,7 +322,9 @@ export class FeedCollector {
             feed.nextAt !== ticket.lease
           )
             return;
-          if (failure) {
+          if (failure === xAccessBlocked) {
+            feed.error = failure;
+          } else if (failure) {
             feed.failures = Math.min(8, feed.failures + 1);
             feed.error = failure;
             feed.nextAt =

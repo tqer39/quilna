@@ -1,7 +1,5 @@
 // 線画だけの小さな記号にし、画像の取得や配色に依存せずテーマの文字色で描く。
 const paths = {
-  imageOff:
-    "M3 3l18 18 M9 4h10a1 1 0 0 1 1 1v10 M4 8v11a1 1 0 0 0 1 1h11 M4 16l4-4 6 6 M14 8h1",
   bookmark: "M6 3h12v18l-6-4-6 4z",
   copy: "M9 9h11v11H9z M15 5V3H3v12h2",
   preview:

@@ -37,56 +37,72 @@ export function validArticleImages(value: unknown, length: number) {
   );
 }
 
+export function requestImage(
+  url: string,
+  signal: AbortSignal,
+  thumbnail = false,
+) {
+  return fetch("/api/feeds/fetch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url,
+      image: true,
+      ...(thumbnail ? { thumbnail: true } : {}),
+    }),
+    signal,
+  });
+}
+
+export async function decodeImage(response: Response) {
+  const { image } = await response.json();
+  if (
+    typeof image !== "string" ||
+    !/^data:image\/(png|jpeg|gif|webp|avif);base64,/.test(image)
+  )
+    return null;
+  const img = new Image();
+  img.src = image;
+  await img.decode();
+  return Math.min(img.naturalWidth, img.naturalHeight) <= 1 ? null : img;
+}
+
+export function encodeImage(img: HTMLImageElement, limit: number) {
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(
+    1,
+    limit / Math.max(img.naturalWidth, img.naturalHeight),
+  );
+  canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  const context = canvas.getContext("2d")!;
+  context.drawImage(img, 0, 0, canvas.width, canvas.height);
+  let data = canvas.toDataURL("image/webp", 0.78);
+  if (!data.startsWith("data:image/webp;base64,")) {
+    // WebP を書き出せない環境では、透明な図版を白地に合成する。
+    context.globalCompositeOperation = "destination-over";
+    context.fillStyle = "white";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    data = canvas.toDataURL("image/jpeg", 0.78);
+    if (!data.startsWith("data:image/jpeg;base64,")) return undefined;
+  }
+  return { data, width: canvas.width, height: canvas.height };
+}
+
 export async function importArticleImages(sources: ImageSource[]) {
   const images: ArticleImage[] = [];
   const signal = AbortSignal.timeout(20000);
   for (const source of sources.slice(0, articleImageLimit)) {
     if (signal.aborted) break;
     try {
-      const response = await fetch("/api/feeds/fetch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: source.url, image: true }),
-        signal,
-      });
+      const response = await requestImage(source.url, signal);
       if (!response.ok) continue;
-      const { image } = await response.json();
-      if (
-        typeof image !== "string" ||
-        !/^data:image\/(png|jpeg|gif|webp|avif);base64,/.test(image)
-      )
-        continue;
-      const img = new Image();
-      img.src = image;
-      await img.decode();
-      if (Math.min(img.naturalWidth, img.naturalHeight) <= 1) continue;
-      const canvas = document.createElement("canvas");
+      const img = await decodeImage(response);
+      if (!img) continue;
       for (const limit of [maxDimension, 960, 640]) {
-        const scale = Math.min(
-          1,
-          limit / Math.max(img.naturalWidth, img.naturalHeight),
-        );
-        canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-        canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-        const context = canvas.getContext("2d")!;
-        context.drawImage(img, 0, 0, canvas.width, canvas.height);
-        let data = canvas.toDataURL("image/webp", 0.78);
-        if (!data.startsWith("data:image/webp;base64,")) {
-          // WebP を書き出せない環境では、透明な図版を白地に合成する。
-          context.globalCompositeOperation = "destination-over";
-          context.fillStyle = "white";
-          context.fillRect(0, 0, canvas.width, canvas.height);
-          data = canvas.toDataURL("image/jpeg", 0.78);
-          if (!data.startsWith("data:image/jpeg;base64,")) continue;
-        }
-        if (data.length > maxDataLength) continue;
-        images.push({
-          offset: source.offset,
-          alt: source.alt,
-          data,
-          width: canvas.width,
-          height: canvas.height,
-        });
+        const encoded = encodeImage(img, limit);
+        if (!encoded || encoded.data.length > maxDataLength) continue;
+        images.push({ offset: source.offset, alt: source.alt, ...encoded });
         break;
       }
     } catch {

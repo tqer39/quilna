@@ -121,6 +121,34 @@ test("cloud success time advances without a new snapshot and survives a later fe
     new Date(time + 15 * 60_000).toISOString(),
   );
 });
+test("Xへ転送される配信元は拒否の理由を示し、再試行を待つとは表示しない", async ({
+  page,
+}) => {
+  const state = initial();
+  state.interval = 15;
+  state.feeds = [
+    {
+      url: address,
+      nextAt: time,
+      lastSuccess: null,
+      failures: 0,
+      error: "x-access-blocked",
+    },
+  ];
+  await page.route("**/api/collection", (route) =>
+    route.fulfill({ json: state }),
+  );
+  await seed(page);
+  await page.reload();
+  const source = page.locator(".rss-feed-state");
+  await expect(source).toContainText("Xは自動アクセスを禁じているため");
+  await expect(source).not.toContainText("再試行を待っています");
+  await expect(source).not.toContainText("クラウドの次回更新の目安");
+  await page.getByRole("button", { name: "設定", exact: true }).click();
+  const settings = page.getByRole("dialog");
+  await expect(settings).toContainText("クラウドで15分ごとに収集を設定済み");
+  await expect(settings).not.toContainText("再試行を待っています");
+});
 test("cloud results import after reopening, preserve newer local content and tolerate a lost acknowledgement", async ({
   page,
 }) => {

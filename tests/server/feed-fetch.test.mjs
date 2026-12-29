@@ -416,3 +416,30 @@ test("local feed API reports an X refusal separately for direct URLs and redirec
   }
   assert.equal(fetched, 1);
 });
+
+test("local feed API accepts six simultaneous requests and refuses the next one", async (t) => {
+  const waiting = [];
+  const middleware = feedMiddleware({
+    fetchFeed: (url) =>
+      new Promise((resolve) => waiting.push(() => resolve({ url }))),
+  });
+  const server = createServer((req, res) => {
+    void middleware(req, res, () => res.end());
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const post = () =>
+    fetch(`${origin}/api/feeds/fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ url: "https://feeds.example.org/rss" }),
+    });
+  const accepted = Array.from({ length: 6 }, post);
+  while (waiting.length < 6)
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal((await post()).status, 429);
+  for (const release of waiting) release();
+  for (const response of await Promise.all(accepted))
+    assert.equal(response.status, 200);
+});

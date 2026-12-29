@@ -319,7 +319,8 @@ export function feedMiddleware({
     if (req.method !== "POST") return send(405, { error: "method" });
     if (req.headers["content-type"] !== "application/json")
       return send(415, { error: "json" });
-    if (active >= 4) return send(429, { error: "busy" });
+    // サムネイルの2件が加わっても、更新・記事・アイコンの取得を妨げない。
+    if (active >= 6) return send(429, { error: "busy" });
     active++;
     const timer = setTimeout(() => req.destroy(), 15000);
     try {
