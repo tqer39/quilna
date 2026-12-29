@@ -147,6 +147,9 @@ test("Xへ転送される配信元は拒否の理由を示し、再試行を待�
   await page.getByRole("button", { name: "設定", exact: true }).click();
   const settings = page.getByRole("dialog");
   await expect(settings).toContainText("クラウドで15分ごとに収集を設定済み");
+  // このブラウザで購読していなくても、クラウドの設定から理由が分かる。
+  await expect(settings).toContainText("Xは自動アクセスを禁じているため");
+  await expect(settings).toContainText(address);
   await expect(settings).not.toContainText("再試行を待っています");
 });
 test("cloud results import after reopening, preserve newer local content and tolerate a lost acknowledgement", async ({

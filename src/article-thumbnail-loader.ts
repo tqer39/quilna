@@ -28,6 +28,7 @@ async function load(url: string) {
   try {
     const response = await requestImage(url, AbortSignal.timeout(16_000), true);
     if (response.status === 429) {
+      clearTimeout(paused);
       paused = setTimeout(() => {
         paused = undefined;
         pump();

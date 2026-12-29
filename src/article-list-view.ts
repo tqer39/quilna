@@ -305,6 +305,8 @@ export class ArticleListView {
       Array.from(rows.values(), (row) => row.node),
     );
     // Bound retained nodes to the current page, not the whole library.
+    for (const [id, row] of this.rows)
+      if (!rows.has(id)) clearThumbnail(row.thumbnail);
     this.rows = rows;
     // 件数の一行だけを見出しの前に置き、タグ判定などの整理作業は一覧の後ろへ回す。
     const desired: HTMLElement[] = [];

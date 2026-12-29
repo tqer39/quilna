@@ -42,7 +42,7 @@ async function open(
     .click();
   await page.getByRole("button", { name: "登録して読む", exact: true }).click();
   const rows = page.locator(".rss-article-list > li");
-  await expect(rows).toHaveCount(images.length);
+  await expect(rows).toHaveCount(Math.min(50, images.length));
   return { rows, direct };
 }
 const thumbnails = ".rss-story-thumbnail img";
@@ -185,4 +185,59 @@ test("取得回数の上限に達したら間を置き、見えている画像�
   await page.clock.runFor(11_000);
   await expect(rows.locator(thumbnails)).toHaveAttribute("src", stored);
   expect(requests).toBe(2);
+});
+
+test("続けて上限に達したら、最後の応答から数えて休む", async ({ page }) => {
+  // 2件とも最初から見える高さにする。
+  await page.setViewportSize({ width: 1000, height: 1600 });
+  await page.clock.install();
+  let requests = 0,
+    limited = 0;
+  page.on("response", (response) => {
+    if (response.status() === 429) limited++;
+  });
+  await open(page, [base + "/a.png", base + "/b.png"], async (url) => {
+    requests++;
+    if (requests > 2) return { json: { url, image: png } };
+    if (requests === 2) await new Promise((done) => setTimeout(done, 1_500));
+    return { status: 429, json: { status: "rate-limit" } };
+  });
+  await expect.poll(() => limited).toBe(2);
+  await page.clock.runFor(9_000);
+  expect(requests).toBe(2);
+  await page.clock.runFor(2_000);
+  await expect(page.locator(thumbnails)).toHaveCount(2);
+});
+
+test("ページを送ったら、前のページのサムネイルを監視し続けない", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const observed = new Set<Element>();
+    (window as unknown as { observed: Set<Element> }).observed = observed;
+    const { observe, unobserve } = IntersectionObserver.prototype;
+    IntersectionObserver.prototype.observe = function (node) {
+      if (node.classList.contains("rss-story-thumbnail")) observed.add(node);
+      observe.call(this, node);
+    };
+    IntersectionObserver.prototype.unobserve = function (node) {
+      observed.delete(node);
+      unobserve.call(this, node);
+    };
+  });
+  const { rows } = await open(
+    page,
+    Array.from({ length: 60 }, (_, i) => `${base}/${i}.png`),
+    async (url) => ({ json: { url, image: png } }),
+  );
+  await page.getByRole("button", { name: "次の50件", exact: true }).click();
+  await expect(rows).toHaveCount(10);
+  expect(
+    await page.evaluate(
+      () =>
+        [
+          ...(window as unknown as { observed: Set<Element> }).observed,
+        ].filter((node) => !node.isConnected).length,
+    ),
+  ).toBe(0);
 });
