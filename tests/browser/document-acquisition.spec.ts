@@ -674,3 +674,14 @@ test("corrupt acquisition preferences explain recovery in Japanese and never cho
   );
   expect(requests).toEqual([]);
 });
+
+test("クラウドの本文取得もXを取得しない理由を示す", async ({ page }) => {
+  await blank(page);
+  await connect(page, await pair(page));
+  await page.route("**/api/documents/acquire", (r) =>
+    r.fulfill({ status: 422, json: { status: "x-access-blocked", account } }),
+  );
+  expect((await acquire(page)).error).toBe(
+    "Xは自動アクセスを禁じているため、Quilnaでは取得しません。Xで開いて読んでください。",
+  );
+});

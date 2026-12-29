@@ -8,6 +8,7 @@ import {
   versionContent,
   documentUUID,
 } from "./source-document";
+import { xAccessBlocked, xAccessNotice } from "./x-access.mjs";
 
 export const documentPreferenceKey = libraryName(
   "quilna.document-acquisition.v1",
@@ -145,6 +146,7 @@ export class DocumentAcquisition {
         new TextDecoder("utf-8", { fatal: true }).decode(bytes),
       );
       if (value?.status === "document-unconfigured") throw Error(unavailable);
+      if (value?.status === xAccessBlocked) throw Error(xAccessNotice);
       if (!response.ok)
         throw Error(
           response.status === 409

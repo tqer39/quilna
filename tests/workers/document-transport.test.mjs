@@ -1075,3 +1075,17 @@ test(
     assert.equal(f.calls(), 1);
   },
 );
+
+test(
+  "クラウドの本文取得はXへ接続せず、理由を区別して返す",
+  { timeout: 20000 },
+  async (t) => {
+    const f = await fixture(t);
+    const refused = await f.call("acquire", {
+      body: { url: "https://x.com/example/status/1", audience: "private" },
+    });
+    assert.equal(refused.status, 422);
+    assert.equal(refused.value.status, "x-access-blocked");
+    assert.equal(f.calls(), 0);
+  },
+);

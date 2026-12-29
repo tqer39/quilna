@@ -102,6 +102,7 @@ import "./reader-experience.css";
 import "./reader-layout.css";
 import { parseFeed, type Feed, type FeedArticle } from "./feed-parser";
 import { discoverFeeds, sourceURL, type FeedCandidate } from "./feed-discovery";
+import { throwXRefusal } from "./x-access.mjs";
 import {
   openFeedLibrary,
   readFeedLibrary,
@@ -1627,6 +1628,7 @@ export async function feedReader(root: HTMLElement) {
       }),
       signal,
     });
+    await throwXRefusal(response);
     if (!response.ok)
       throw Error(
         response.status === 404

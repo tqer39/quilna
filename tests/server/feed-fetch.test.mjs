@@ -318,3 +318,101 @@ test("favicon requests retain DNS pinning and reject private redirects and incom
     /feed-validators/,
   );
 });
+
+const xURLs = [
+  "https://x.com/example/status/1",
+  "https://X.COM/example",
+  "https://x.com./example",
+  "https://www.x.com/example",
+  "https://twitter.com/example",
+  "https://Mobile.Twitter.com./example",
+  "https://t.co/example",
+  "https://sub.t.co/example",
+];
+const similarURLs = [
+  "https://notx.com/rss",
+  "https://x.com.example.org/rss",
+  "https://nottwitter.com/rss",
+  "https://not-t.co/rss",
+  "https://x.company/rss",
+  "https://example.org/x.com",
+];
+
+test("X hosts are refused before DNS or a connection, without matching similar names", async () => {
+  let resolved = 0,
+    sent = 0;
+  const options = {
+    resolve: async () => {
+      resolved++;
+      return [{ address: "1.1.1.1", family: 4 }];
+    },
+    send: async () => {
+      sent++;
+      return { xml: "<rss/>" };
+    },
+  };
+  for (const url of xURLs)
+    for (const mode of [{}, { allowHTML: true }, { allowIcon: true }, { allowImage: true }])
+      await assert.rejects(
+        fetchPublicFeed(url, { ...options, ...mode }),
+        /^Error: x-access-blocked$/,
+        url,
+      );
+  assert.deepEqual([resolved, sent], [0, 0]);
+  for (const url of similarURLs)
+    assert.equal((await fetchPublicFeed(url, options)).url, url);
+  assert.equal(sent, similarURLs.length);
+});
+
+test("every redirect is checked for X hosts before following it", async () => {
+  for (const target of xURLs) {
+    const hosts = [];
+    await assert.rejects(
+      fetchPublicFeed("https://feeds.example.org/rss", {
+        resolve: async (host) => {
+          hosts.push(host);
+          return [{ address: "1.1.1.1", family: 4 }];
+        },
+        send: async (url) => ({
+          redirect:
+            url.hostname === "feeds.example.org"
+              ? "https://second.example.org/rss"
+              : target,
+        }),
+      }),
+      /^Error: x-access-blocked$/,
+      target,
+    );
+    assert.deepEqual(hosts, ["feeds.example.org", "second.example.org"]);
+  }
+});
+
+test("local feed API reports an X refusal separately for direct URLs and redirects", async (t) => {
+  let fetched = 0;
+  const middleware = feedMiddleware({
+    fetchSource: async (url) => {
+      fetched++;
+      return fetchPublicFeed(url, {
+        allowHTML: true,
+        resolve: async () => [{ address: "1.1.1.1", family: 4 }],
+        send: async () => ({ redirect: "https://x.com/example" }),
+      });
+    },
+  });
+  const server = createServer((req, res) => {
+    void middleware(req, res, () => res.end());
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  for (const url of ["https://x.com/example", "https://news.example.org/a"]) {
+    const response = await fetch(`${origin}/api/feeds/fetch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ url, discover: true }),
+    });
+    assert.equal(response.status, 422, url);
+    assert.deepEqual(await response.json(), { error: "x-access-blocked" });
+  }
+  assert.equal(fetched, 1);
+});

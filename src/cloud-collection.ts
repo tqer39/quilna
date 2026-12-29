@@ -10,6 +10,7 @@ import {
   validSourceValidators,
   type SourceValidators,
 } from "./http-validators.mjs";
+import { xAccessBlocked, xAccessNotice } from "./x-access.mjs";
 
 const timestamp = z.number().int().nonnegative();
 const snapshotMeta = z.object({
@@ -98,6 +99,7 @@ const errors: Record<string, string> = {
   "collection-unconfigured": "クラウド収集はまだ有効になっていません。",
   "feed-host-unsupported":
     "このURLはクラウドから取得できません。公開HTTPSのサイト・RSSを指定してください。内部アドレスやQuilna自身のURLは利用できません。",
+  [xAccessBlocked]: xAccessNotice,
   "collection-capacity":
     "クラウドの保存上限に達しました。取得済みの記事を取り込んでください。",
   "csrf-invalid": "ログインの状態を確認してから再試行してください。",

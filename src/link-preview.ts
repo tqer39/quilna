@@ -1,6 +1,7 @@
 import { safeArticleLink } from "./article-structure";
 import { readerIcon } from "./reader-icons";
 import { button, el } from "./ui";
+import { throwXRefusal } from "./x-access.mjs";
 const iconData =
   /^data:image\/(png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/;
 const icons = new Map<string, Promise<string | null>>();
@@ -18,6 +19,7 @@ async function sourceRequest(url: string, icon = false, signal?: AbortSignal) {
       ...(signal ? [signal] : []),
     ]),
   });
+  await throwXRefusal(response);
   if (!response.ok) throw Error("リンク先を取得できませんでした。");
   return response.json();
 }

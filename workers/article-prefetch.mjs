@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { hash } from "./crypto.mjs";
 import { cloudFeedURL, fetchCloudFeed } from "./feed-fetch.mjs";
+import { xAccessBlocked } from "../src/x-access.mjs";
 import { validSourceValidators } from "../src/http-validators.mjs";
 
 const integer = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -385,7 +386,8 @@ export class ArticlePrefetch {
     } catch (error) {
       const status = error?.status;
       const transient =
-        !status || status >= 500 || status === 408 || status === 429;
+        error?.message !== xAccessBlocked &&
+        (!status || status >= 500 || status === 408 || status === 429);
       return transient
         ? {
             kind: "retry",

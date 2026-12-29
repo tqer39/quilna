@@ -12,6 +12,7 @@ import {
   validSourceValidators,
   type SourceValidators,
 } from "./http-validators.mjs";
+import { throwXRefusal } from "./x-access.mjs";
 import { articleSegments, type ArticleCodeRange } from "./article-code";
 
 export type ArticleContent = {
@@ -103,6 +104,7 @@ export async function fetchArticle(
       if (failure?.error === "source-unavailable")
         throw Error(response.status === 404 ? missingSource : removedSource);
     }
+    await throwXRefusal(response);
     if (!response.ok)
       throw Error(
         "本文を取得できませんでした。通信状態やサイト側の制限を確認し、再試行するか元の記事を開いてください。",

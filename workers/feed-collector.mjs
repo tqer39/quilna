@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { hash } from "./crypto.mjs";
-import { cloudFeedURL, fetchCloudFeed } from "./feed-fetch.mjs";
+import { cloudFeedURL, cloudFetchURL, fetchCloudFeed } from "./feed-fetch.mjs";
 import { validSourceValidators } from "../src/http-validators.mjs";
 import { ArticlePrefetch } from "./article-prefetch.mjs";
 
@@ -157,7 +157,7 @@ export class FeedCollector {
       })
       .strict()
       .parse(input);
-    cloudFeedURL(request.url, this.blockedHosts);
+    cloudFetchURL(request.url, this.blockedHosts);
     await this.storage.transaction(async (tx) => {
       const key = request.icon ? "rss:icon-requests" : "rss:requests";
       const recent = ((await tx.get(key)) ?? []).filter(
@@ -182,7 +182,7 @@ export class FeedCollector {
     const config = configSchema.parse(input);
     const urls = [
       ...new Set(
-        config.urls.map((url) => cloudFeedURL(url, this.blockedHosts).href),
+        config.urls.map((url) => cloudFetchURL(url, this.blockedHosts).href),
       ),
     ];
     if (byteLength(urls) > 16_000) throw Error("collection-capacity");

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { cloudFeedURL } from "./feed-fetch.mjs";
+import { xAccessBlocked } from "../src/x-access.mjs";
 
 const ownerSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const policySchema = z
@@ -116,6 +117,7 @@ export const documentRequest = z.discriminatedUnion("action", [
 
 export function documentError(error) {
   const status = error.message;
+  if (status === xAccessBlocked) return { code: 422, status };
   if (status === "document-unavailable") return { code: 404, status };
   if (status === "document-unconfigured") return { code: 503, status };
   if (["document-capacity", "document-conflict"].includes(status))

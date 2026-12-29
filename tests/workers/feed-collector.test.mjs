@@ -386,3 +386,84 @@ test("favicon transport only returns bounded raster data and retains public redi
     /feed-validators/,
   );
 });
+
+const xURLs = [
+  "https://x.com/example/status/1",
+  "https://X.COM/example",
+  "https://x.com./example",
+  "https://www.x.com/example",
+  "https://twitter.com/example",
+  "https://Mobile.Twitter.com./example",
+  "https://t.co/example",
+  "https://sub.t.co/example",
+];
+
+test("cloud fetch refuses X hosts before sending, without matching similar names", async () => {
+  const sent = [];
+  const send = async (target) => {
+    sent.push(target);
+    return new Response(xml, { headers: { "Content-Type": "text/xml" } });
+  };
+  for (const value of xURLs)
+    for (const mode of [{}, { allowHTML: true }, { allowIcon: true }, { allowImage: true }])
+      await assert.rejects(
+        fetchCloudFeed(value, { send, ...mode }),
+        /^Error: x-access-blocked$/,
+        value,
+      );
+  assert.deepEqual(sent, []);
+  const similar = [
+    "https://notx.com/rss",
+    "https://x.com.example.org/rss",
+    "https://nottwitter.com/rss",
+    "https://not-t.co/rss",
+    "https://x.company/rss",
+    "https://example.org/x.com",
+  ];
+  for (const value of similar) await fetchCloudFeed(value, { send });
+  assert.deepEqual(sent, similar);
+});
+
+test("cloud fetch checks every redirect for X hosts before following it", async () => {
+  for (const target of xURLs) {
+    const sent = [];
+    await assert.rejects(
+      fetchCloudFeed("https://feeds.example.org/rss", {
+        send: async (value) => {
+          sent.push(value);
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location:
+                sent.length === 1 ? "https://second.example.org/rss" : target,
+            },
+          });
+        },
+      }),
+      /^Error: x-access-blocked$/,
+      target,
+    );
+    assert.deepEqual(sent, [
+      "https://feeds.example.org/rss",
+      "https://second.example.org/rss",
+    ]);
+  }
+});
+
+test("cloud collection refuses X sources without changing settings or spending requests", async () => {
+  const f = fixture();
+  await assert.rejects(
+    f.collector.configure({
+      expectedRevision: 0,
+      interval: 15,
+      urls: ["https://x.com/example"],
+    }),
+    /^Error: x-access-blocked$/,
+  );
+  await assert.rejects(
+    f.collector.source({ url: "https://t.co/example", discover: true }),
+    /^Error: x-access-blocked$/,
+  );
+  assert.equal(f.storage.data.size, 0);
+  assert.equal(f.calls(), 0);
+});

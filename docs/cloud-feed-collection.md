@@ -19,6 +19,7 @@ A source with no successful cloud fetch says so explicitly. An unchanged RSS res
 
 Cloud requests support public HTTPS publisher domains, rather than a fixed list of three hosts. The authenticated `/api/feeds/fetch` route uses the same policy for RSS discovery and article HTML, bounded to 20 requests per account per minute. Article revalidation accepts only the bounded, URL-scoped validators described in [source reuse](browser-rss.md#source-reuse-and-saved-body-versions); a matching `304` carries no HTML. Scheduled RSS delivery remains unchanged.
 URL credentials, nonstandard ports, literal/alternative IP forms, local/reserved names and the application's own hostname are rejected. Redirects are validated again and URL fragments are removed.
+Hosts belonging to X are refused under the [same rule as local acquisition](browser-rss.md#run-and-try); prefetch drops such links without retrying.
 Workers uses global `fetch` with the required [`global_fetch_strictly_public` compatibility flag](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public).
 Cloudflare documents public-Internet routing even for the Worker's own zone, instead of the default path that can bypass origin security controls. This implementation relies on that platform boundary; it does not pin DNS itself or use VPC/private-origin bindings.
 The separate local Node endpoint continues to validate DNS responses and pin a public address to the TLS connection. The offline Workers preview forbids outbound traffic.

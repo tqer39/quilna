@@ -11,6 +11,7 @@ import {
   responseValidators,
   validSourceValidators,
 } from "../src/http-validators.mjs";
+import { refuseXAccess, xAccessBlocked } from "../src/x-access.mjs";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -63,7 +64,7 @@ export function feedURL(value) {
   )
     throw Error("feed-url");
   url.hash = "";
-  return url;
+  return refuseXAccess(url);
 }
 
 // The validated address is pinned to this TLS connection; the original hostname
@@ -345,7 +346,8 @@ export function feedMiddleware({
           (body.discover !== true || !validSourceValidators(body.validators))
         )
           throw Error("feed-validators");
-      } catch {
+      } catch (error) {
+        if (error?.message === xAccessBlocked) throw error;
         return send(400, { error: "url" });
       }
       const result = await (
@@ -360,7 +362,9 @@ export function feedMiddleware({
       return send(200, result);
     } catch (error) {
       if (!res.destroyed) {
-        if (
+        if (error?.message === xAccessBlocked)
+          send(422, { error: xAccessBlocked });
+        else if (
           error?.message === "feed-response" &&
           [404, 410].includes(error.status)
         )

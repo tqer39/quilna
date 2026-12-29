@@ -273,6 +273,24 @@ test("real DO alarm collects without browser traffic, persists, isolates owners 
   });
   assert.equal(refused.status, 409);
   assert.equal(outbound, 4);
+  const blocked = await api("/api/feeds/fetch", {
+    method: "POST",
+    body: { url: "https://x.com/example", discover: true },
+  });
+  assert.equal(blocked.status, 422);
+  assert.deepEqual(blocked.value, { error: "x-access-blocked" });
+  const blockedSource = await api("/api/collection", {
+    method: "PUT",
+    body: {
+      expectedRevision: 0,
+      interval: 15,
+      urls: ["https://x.com/example"],
+    },
+    csrf,
+  });
+  assert.equal(blockedSource.status, 409);
+  assert.equal(blockedSource.value.status, "x-access-blocked");
+  assert.equal(outbound, 4);
   for (let i = 0; i < 8; i++) {
     const icon = await api("/api/feeds/fetch", {
       method: "POST",
