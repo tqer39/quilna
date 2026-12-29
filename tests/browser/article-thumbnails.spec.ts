@@ -99,3 +99,34 @@ test("画像がある記事と画像がない記事は同じ左端に見出し�
     .toBe(8);
   await expect(unavailable).toHaveCount(0);
 });
+
+test("一覧のサムネイルでもXへ接続しない", async ({ page }) => {
+  const base = "https://publisher.example.org",
+    requested: string[] = [];
+  // テストの失敗時も実際のXへは接続させない。
+  await page.route(/^https:\/\/(x\.com|publisher\.example\.org)\//, (route) => {
+    requested.push(route.request().url());
+    return route.abort();
+  });
+  const item = (name: string, image: string) =>
+    `<item><guid>${name}</guid><title>${name}</title><description>概要</description><enclosure type="image/png" url="${image}"/></item>`;
+  await page.route("**/api/feeds/fetch", (route) =>
+    route.fulfill({
+      json: {
+        url: base + "/rss",
+        xml: `<rss><channel><title>配信元</title>${item("Xの画像", "https://x.com/example.png")}${item("通常の画像", base + "/cover.png")}</channel></rss>`,
+      },
+    }),
+  );
+  await page.goto("/?view=feeds");
+  await page.getByLabel("サイト・RSSのURL").fill(base + "/rss");
+  await page
+    .getByRole("button", { name: "フィードを探す", exact: true })
+    .click();
+  await page.getByRole("button", { name: "登録して読む", exact: true }).click();
+  await expect(page.locator(".rss-article-list > li")).toHaveCount(2);
+  await expect.poll(() => requested).toContain(base + "/cover.png");
+  expect(requested.filter((url) => url.startsWith("https://x.com/"))).toEqual(
+    [],
+  );
+});

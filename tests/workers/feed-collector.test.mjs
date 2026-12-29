@@ -467,3 +467,27 @@ test("cloud collection refuses X sources without changing settings or spending r
   assert.equal(f.storage.data.size, 0);
   assert.equal(f.calls(), 0);
 });
+
+test("collection can be stopped or trimmed while an earlier X source is still saved", async () => {
+  const f = fixture();
+  const saved = "https://x.com/example";
+  await f.collector.configure({ expectedRevision: 0, interval: 15, urls: [url] });
+  const state = f.storage.data.get("rss:state");
+  state.feeds.push({ ...state.feeds[0], url: saved });
+  const stopped = await f.collector.configure({
+    expectedRevision: 1,
+    interval: 0,
+    urls: [url, saved],
+  });
+  assert.equal(stopped.interval, 0);
+  assert.equal(f.storage.data.has("alarm"), false);
+  const trimmed = await f.collector.configure({
+    expectedRevision: 2,
+    interval: 0,
+    urls: [saved],
+  });
+  assert.deepEqual(
+    trimmed.feeds.map((feed) => feed.url),
+    [saved],
+  );
+});

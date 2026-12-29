@@ -182,11 +182,16 @@ export class FeedCollector {
     const config = configSchema.parse(input);
     const urls = [
       ...new Set(
-        config.urls.map((url) => cloudFetchURL(url, this.blockedHosts).href),
+        config.urls.map((url) => cloudFeedURL(url, this.blockedHosts).href),
       ),
     ];
     if (byteLength(urls) > 16_000) throw Error("collection-capacity");
     return this.transaction(async (state, tx) => {
+      // Only new sources are refused: a saved one must not block stopping or
+      // unsubscribing, and its scheduled fetch is refused before connecting.
+      for (const url of urls)
+        if (!state.feeds.some((feed) => feed.url === url))
+          cloudFetchURL(url, this.blockedHosts);
       if (state.revision !== config.expectedRevision)
         throw Error("collection-conflict");
       state.revision++;

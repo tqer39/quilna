@@ -1,10 +1,12 @@
 import { sourceURL } from "./feed-discovery";
+import { refuseXAccess } from "./x-access.mjs";
 
 export function thumbnailURL(value: unknown, base?: string) {
   if (typeof value !== "string" || (!base && !/^https:\/\//i.test(value)))
     return undefined;
   try {
-    return sourceURL(value, base);
+    // The browser loads thumbnails itself, without the acquisition API.
+    return refuseXAccess(new URL(sourceURL(value, base))).href;
   } catch {
     return undefined;
   }

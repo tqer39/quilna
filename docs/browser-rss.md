@@ -25,7 +25,7 @@ If an article page has no advertised feeds, it also checks the final site's home
 Up to 20 distinct candidates are shown. Changing the input cancels the search and discards stale results.
 The discovery HTML remains in an inert template: scripts, images and embedded frames are never mounted or executed.
 Chosen feeds and all redirects still pass the existing public-HTTPS and DNS checks.
-X (`x.com`, `twitter.com`, `t.co` and their subdomains) forbids automated access outside its API, so article, feed, preview, image and icon acquisition refuses those hosts before connecting, including at every redirect. The reader explains this and asks you to open the link on X; importing such a URL as an article keeps only the link.
+X (`x.com`, `twitter.com`, `t.co` and their subdomains) forbids automated access outside its API, so article, feed, preview, image and icon acquisition refuses those hosts before connecting, including at every redirect. Article-list thumbnails, which the browser loads directly, skip those hosts too. The reader explains this and asks you to open the link on X; importing such a URL as an article keeps only the link.
 Sites that do not advertise a feed show a clear message and offer standalone article import; name/topic search, arbitrary crawling, guessed feed paths and generating feeds from feedless sites are not implemented.
 Previously collected articles remain readable and saveable during discovery or failure.
 

@@ -19,7 +19,7 @@
 
 クラウド取得先は3ホスト固定から、公開HTTPSの配信元ドメインに対応する方式へ変更しました。認証付きの`/api/feeds/fetch`もRSS検出・記事HTML取得に同じ条件を適用し、アカウントごとに毎分20リクエストまでに制限します。 記事の更新確認は[出典の再利用](browser-rss.ja.md#出典の再利用と本文の保存履歴)に記載した、長さを制限してURLに結び付けた検証情報だけを受け付けます。対応する`304`はHTMLを含みません。定期RSS配送の処理は変更しません。
 URL内の認証情報、標準以外のポート、直接指定・別表記のIP、ローカル・予約名、Quilna自身のホスト名は拒否します。リダイレクト先も再検証し、URLのフラグメントは除去します。
-Xのホストは[ローカルの取得と同じ規則](browser-rss.ja.md#起動と確認)で拒否し、本文の先行取得では再試行せずに対象から外します。
+Xのホストは[ローカルの取得と同じ規則](browser-rss.ja.md#起動と確認)で拒否し、本文の先行取得では再試行せずに対象から外します。この規則より前に登録した配信元へも接続しませんが、収集の停止や購読解除は妨げません。
 Workersは必須の互換フラグ[`global_fetch_strictly_public`](https://developers.cloudflare.com/workers/configuration/compatibility-flags/#global-fetch-strictly-public)を有効にしたglobal `fetch`を使います。
 Cloudflareの仕様では、自分のzone宛ても公開インターネット経由になり、既定のorigin保護を迂回し得る経路を使いません。この実装はそのプラットフォームの境界に依存し、独自のDNS固定やVPC・private-origin bindingは使いません。
 別実装のローカルNodeエンドポイントは引き続きDNS応答を検証し、公開アドレスへTLS接続を固定します。オフラインWorkersプレビューは外部通信を禁止します。
