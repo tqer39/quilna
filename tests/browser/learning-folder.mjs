@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 
 // 固定の場所だと、既存のフォルダやリンクの先に書きうる。最初に読む設定が毎回新しく作り、
 // worker は環境変数で同じ場所を受け取る。
