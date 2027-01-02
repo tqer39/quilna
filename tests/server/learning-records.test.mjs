@@ -233,12 +233,39 @@ test("古い版からの保存と、次にやることのない保存を断る",
   refuses(root, { expectedRevision: 2 }, /next/);
   refuses(root, patch(2, {}, { next: " " }), /next/);
   refuses(root, patch(2, {}, { retryOn: "2026-02-30" }), /retryOn/);
-  refuses(root, patch(2, { attempts: [{ ...answer, questionId: "q9" }] }), /対応/);
+  refuses(
+    root,
+    patch(2, { attempts: [{ ...answer, questionId: "q9" }] }),
+    /対応/,
+  );
   assert.match(describeRecord(readRecord(root, "sample")), /架空の疑問/);
   const resolve = [{ id: "k1", resolution: "解けた" }];
   saveRecord(root, "sample", patch(2, {}, { resolve }));
   refuses(root, patch(3, {}, { resolve }), /解決済み/);
   assert.doesNotMatch(describeRecord(readRecord(root, "sample")), /架空の疑問/);
+});
+
+test("選ばなかった案と理由を追記でき、欄のない前の記録も読める", (t) => {
+  // fixture は、この欄ができる前の形のまま。
+  const root = folder(t, fixture());
+  assert.equal(JSON.parse(readFileSync(file(root))).rejected, undefined);
+  assert.deepEqual(readRecord(root, "sample").rejected, []);
+  const rejected = [{ option: "架空の別案", reason: "秘密の理由" }];
+  refuses(root, patch(1, { rejected: [{ option: "理由なし" }] }), /reason/);
+  refuses(root, patch(1, { rejected: [{ ...rejected[0], id: "o1" }] }), /形式/);
+  const saved = saveRecord(root, "sample", patch(1, { rejected }), at(1));
+  assert.deepEqual(saved.added, ["o1"]);
+  saveRecord(root, "sample", patch(2, { rejected }));
+  const record = readRecord(root, "sample");
+  assert.deepEqual(record.rejected[0], {
+    id: "o1",
+    at: day(1).toISOString(),
+    ...rejected[0],
+  });
+  assert.equal(record.rejected[1].id, "o2");
+  assert.match(describeRecord(record), /選ばなかった案 o1: 架空の別案/);
+  // 理由は問題の答えになりうるので、模範解答と同じく出さない。
+  assert.doesNotMatch(describeRecord(record), /秘密/);
 });
 
 test("段階は証拠から計算し、7 日あとの正解で身についたとする", (t) => {
@@ -378,7 +405,10 @@ test("別の Git リポジトリの中の普通のフォルダでは、親に co
   );
   assert.deepEqual(state(), before);
   assert.equal(saved.status, 0);
-  assert.match(saved.stdout, /保存しました[\s\S]*注意: .*Git リポジトリの最上位/);
+  assert.match(
+    saved.stdout,
+    /保存しました[\s\S]*注意: .*Git リポジトリの最上位/,
+  );
   assert.equal(readRecord(root, "sample").attempts[0].answer, answer.answer);
 });
 

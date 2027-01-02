@@ -93,6 +93,7 @@ import {
   type CloudCollectionState,
 } from "./cloud-collection";
 import { AuthClient } from "./auth-client";
+import { startLearning } from "./learning-start";
 import { button, el } from "./ui";
 import { readerIcon } from "./reader-icons";
 import { installNavigationShortcuts } from "./navigation-shortcuts";
@@ -205,6 +206,8 @@ export async function feedReader(root: HTMLElement) {
   const pageSize = 50;
   let epoch = 0;
   const importing = new Set<string>();
+  let learningStarting = false;
+  let learningStart: { articleId: string; message: string } | null = null;
   const documentAcquisition = new DocumentAcquisition();
   let addingArticle = false;
   let refreshInterval = readRefreshInterval();
@@ -1937,6 +1940,23 @@ export async function feedReader(root: HTMLElement) {
       render();
     }
   }
+  async function beginLearning(article: FeedArticle) {
+    if (learningStarting) return;
+    learningStarting = true;
+    const report = (message: string) => {
+      learningStart = { articleId: article.id, message };
+      render();
+    };
+    report("学習記録を作っています…");
+    let message: string;
+    try {
+      message = await startLearning(article);
+    } catch (error) {
+      message = `学習記録を作れませんでした：${(error as Error).message}`;
+    }
+    learningStarting = false;
+    report(message);
+  }
   async function importContent(
     article: FeedArticle,
     insert = false,
@@ -2584,6 +2604,22 @@ export async function feedReader(root: HTMLElement) {
         original.rel = "noopener noreferrer";
         articleActions.append(original);
         decorateArticleLink(original, original.href);
+      }
+      // 学習フォルダに書く API は開発サーバーにしかない。
+      if (import.meta.env.DEV && article.content) {
+        const learn = button(
+          "この記事で学ぶ",
+          () => void beginLearning(article),
+        );
+        learn.id = "rss-start-learning";
+        learn.disabled = learningStarting || importing.has(article.id);
+        articleActions.append(learn);
+        if (learningStart?.articleId === article.id) {
+          const status = el("p", learningStart.message, "rss-content-note");
+          status.id = "rss-start-learning-status";
+          status.setAttribute("role", "status");
+          articleNode.append(status);
+        }
       }
       const tagsPanel = el("section", undefined, "rss-tag-editor");
       tagsPanel.setAttribute("aria-label", "記事のタグ");

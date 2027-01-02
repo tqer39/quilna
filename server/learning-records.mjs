@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
+  mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -10,6 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { refuseXAccess } from "../src/x-access.mjs";
 
 // 学習記録は個人の非公開フォルダにある。値をそのままエラーへ出さない。
 const text = (maximum) =>
@@ -61,6 +65,7 @@ const inputs = {
     observed: text(8000),
   }),
   stuck: z.strictObject({ text: text(2000) }),
+  rejected: z.strictObject({ option: text(2000), reason: text(4000) }),
 };
 const prefixes = {
   questions: "q",
@@ -69,6 +74,7 @@ const prefixes = {
   checks: "c",
   runs: "r",
   stuck: "k",
+  rejected: "o",
 };
 const kinds = Object.keys(inputs);
 const rows = (schema) => z.array(schema).max(1000);
@@ -96,6 +102,8 @@ const recordSchema = z
       resolution: text(4000).nullable(),
       resolvedAt: time.nullable(),
     }),
+    // この欄ができる前の記録も読めるようにする。
+    rejected: stored("rejected").default([]),
     next,
     retryOn,
     knowledge: knowledge.max(1000),
@@ -147,6 +155,24 @@ const patchSchema = z.strictObject({
   // 保存のたびに書かせ、古い「次にやること」から再開しないようにする。
   next,
   retryOn: retryOn.optional(),
+});
+
+const startSchema = z.strictObject({
+  ...sourceSchema.omit({ id: true, hash: true, file: true }).shape,
+  title: z
+    .string()
+    .transform((s) =>
+      s
+        .replace(/[\s\p{Cc}]+/gu, " ")
+        .trim()
+        .slice(0, 500),
+    )
+    .pipe(text(500)),
+  // 読書画面が保存する本文の上限（src/document-format.ts）と同じ。
+  text: z
+    .string()
+    .max(200_000)
+    .refine((s) => !!s.trim(), { message: "空" }),
 });
 
 // Zod の文は未知のキー名などの入力を含むので、決まった文に置き換える。
@@ -217,14 +243,18 @@ export function listRecords(root) {
   return { records, problems };
 }
 
-/** 記録に追記する。過去の行を変える手段は、入力の形として用意しない。 */
-export function saveRecord(
-  root,
-  id,
-  input,
-  { now = () => new Date(), replace = renameSync } = {},
-) {
-  const patch = parse(patchSchema, input, "保存する内容");
+function writeDurably(path, data) {
+  const file = openSync(path, "wx", 0o600);
+  try {
+    writeFileSync(file, data);
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** 鍵を取って読み直し、検査に通った全体だけを置き換える。 */
+function rewriteRecord(root, id, change, replace = renameSync) {
   readRecord(root, id);
   const path = recordPath(root, id),
     temporary = join(root, "records", id, ".record.json.tmp");
@@ -235,11 +265,38 @@ export function saveRecord(
   } catch (error) {
     if (error.code !== "EEXIST") throw error;
     throw Error(
-      `別の保存が進行中か、前回の保存が途中で止まっています。前の記録は無事です。ほかに保存中のチャットがなければ ${temporary} を消して、もう一度保存してください。`,
+      `別の保存が進行中か、前回の保存が途中で止まっています。前の記録は無事です。ほかに保存中のチャットがなければ、学習フォルダの records/${id}/.record.json.tmp を消して、もう一度保存してください。`,
     );
   }
   try {
-    const current = readRecord(root, id);
+    const record = parse(
+      recordSchema,
+      change(readRecord(root, id)),
+      "保存する内容",
+    );
+    writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
+    fsyncSync(file);
+    closeSync(file);
+    file = undefined;
+    replace(temporary, path);
+    return record;
+  } catch (error) {
+    if (file !== undefined) closeSync(file);
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+/** 記録に追記する。過去の行を変える手段は、入力の形として用意しない。 */
+export function saveRecord(
+  root,
+  id,
+  input,
+  { now = () => new Date(), replace } = {},
+) {
+  const patch = parse(patchSchema, input, "保存する内容");
+  const added = [];
+  const change = (current) => {
     if (current.revision !== patch.expectedRevision)
       throw Error(
         `記録が別の場所で進んでいます（いまの版は ${current.revision}）。show で読み直してください。`,
@@ -255,8 +312,7 @@ export function saveRecord(
         throw Error(
           "検証の結果は、手順を先に保存し、許可を受けてから記録してください。",
         );
-    const at = now().toISOString(),
-      added = [];
+    const at = now().toISOString();
     const updated = {
       ...current,
       revision: current.revision + 1,
@@ -287,17 +343,98 @@ export function saveRecord(
         throw Error(`詰まり ${stuckId} は、ないか、すでに解決済みです。`);
       updated.stuck[i] = { ...updated.stuck[i], resolution, resolvedAt: at };
     }
-    const record = parse(recordSchema, updated, "保存する内容");
-    writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
-    fsyncSync(file);
-    closeSync(file);
-    file = undefined;
-    replace(temporary, path);
-    return { record, added };
-  } catch (error) {
-    if (file !== undefined) closeSync(file);
-    rmSync(temporary, { force: true });
-    throw error;
+    return updated;
+  };
+  return { record: rewriteRecord(root, id, change, replace), added };
+}
+
+const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+
+/**
+ * 記事の 1 つの版から記録を始める。同じ版なら何も増やさず、新しい版なら既存の記録に足す。
+ * 本文は sources/ だけに置き、記録には SHA-256 を残す。
+ */
+export function startRecord(root, input, { now = () => new Date() } = {}) {
+  const { text: body, ...article } = parse(startSchema, input, "記事");
+  refuseXAccess(new URL(article.url));
+  const bytes = Buffer.from(body),
+    hash = sha256(bytes),
+    source = { ...article, hash, file: `sources/${hash}.txt` },
+    key = sha256(article.url).slice(0, 12),
+    records = join(root, "records");
+  mkdirSync(records, { recursive: true });
+  mkdirSync(join(root, "sources"), { recursive: true });
+  // 途中で落ちて本文が残っても git に入らないよう、対象外の sources/ の中で組み立てる。
+  const work = mkdtempSync(join(root, "sources", ".start-"));
+  try {
+    writeDurably(join(work, "body"), bytes);
+    renameSync(join(work, "body"), join(root, source.file));
+    let id = readdirSync(records).find((name) => name.endsWith(`-${key}`));
+    if (id === undefined) {
+      const time = now(),
+        at = time.toISOString(),
+        // ID の日付は、オーナーが見る手元の日付にする。
+        day = time.toLocaleDateString("sv-SE"),
+        slug = new URL(article.url).pathname
+          .split("/")
+          .filter(Boolean)
+          .at(-1)
+          ?.replace(/\.[a-z]+$|%[\da-f]{2}/gi, "")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .slice(0, 50)
+          .replace(/^-|-$/g, "");
+      id = [day, slug || "article", key].join("-");
+      const record = parse(
+        recordSchema,
+        {
+          schemaVersion: 1,
+          id,
+          title: article.title,
+          createdAt: at,
+          updatedAt: at,
+          revision: 1,
+          sources: [{ id: "s1", ...source }],
+          ...Object.fromEntries(kinds.map((kind) => [kind, []])),
+          next: "元の記事 s1 の本文を読み、note.md に要約を書き、予想問題を作って questions に保存する",
+          retryOn: null,
+          knowledge: [],
+        },
+        "作る記録",
+      );
+      mkdirSync(join(work, id));
+      writeDurably(
+        join(work, id, "record.json"),
+        JSON.stringify(record, null, 2) + "\n",
+      );
+      try {
+        // フォルダごと置くので、別の開発サーバーと同時でも片方だけが成功する。
+        renameSync(join(work, id), join(records, id));
+        return { record, outcome: "created" };
+      } catch (error) {
+        if (!["ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
+      }
+    }
+    const known = (record) => record.sources.some((s) => s.hash === hash);
+    const current = readRecord(root, id);
+    if (known(current)) return { record: current, outcome: "exists" };
+    const record = rewriteRecord(root, id, (latest) => {
+      if (known(latest)) return latest;
+      const sourceId = `s${Math.max(...latest.sources.map((s) => +s.id.slice(1))) + 1}`;
+      return {
+        ...latest,
+        revision: latest.revision + 1,
+        updatedAt: now().toISOString(),
+        sources: [...latest.sources, { id: sourceId, ...source }],
+        // 終わった記録は「続き」に出ないので、新しい版を読むところから再開する。
+        next:
+          latest.next ??
+          `元の記事 ${sourceId} の本文を読み、前の版との違いを確かめる`,
+      };
+    });
+    return { record, outcome: "updated" };
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 }
 
@@ -339,12 +476,13 @@ const outcomes = {
   blocked: "実行できなかった",
 };
 
-/** 再挑戦の答えが見えないよう、模範解答・解説・検証の予想は出さない。 */
+/** 再挑戦の答えが見えないよう、模範解答・解説・検証の予想・選ばなかった理由は出さない。 */
 export function describeRecord(record) {
+  const source = record.sources.at(-1);
   const lines = [
     `題材: ${record.title}（${record.id}、版 ${record.revision}）`,
     `段階: ${learningStage(record)}`,
-    `元の記事: ${record.sources.at(-1).url}`,
+    `元の記事 ${source.id}: ${source.url}（本文 ${source.file}）`,
   ];
   for (const q of record.questions) {
     const attempt = latest(record.attempts, (a) => a.questionId === q.id),
@@ -371,6 +509,8 @@ export function describeRecord(record) {
   }
   for (const k of record.stuck)
     if (k.resolution === null) lines.push(`詰まり ${k.id}: ${k.text}`);
+  for (const o of record.rejected)
+    lines.push(`選ばなかった案 ${o.id}: ${o.option}`);
   lines.push(`次にやること: ${record.next ?? "なし（終わった記録）"}`);
   lines.push(`再挑戦の日: ${record.retryOn ?? "なし"}`);
   return lines.join("\n");

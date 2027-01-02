@@ -1,0 +1,51 @@
+import type { FeedArticle } from "./feed-parser";
+import { documentSources } from "./source-document-store";
+import { throwXRefusal } from "./x-access.mjs";
+
+const iso = (value?: string | null) =>
+  value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toISOString()
+    : null;
+const outcomes = {
+  created:
+    "学習記録を作りました。学習フォルダで開いたチャットで「続き」と言うと始められます。",
+  updated: "記事の新しい版を、いまの学習記録に足しました。",
+  exists: "この版の学習記録はすでにあります。",
+};
+
+/** Hand the imported original text to the development server's private folder. */
+export async function startLearning(article: FeedArticle): Promise<string> {
+  const content = article.content;
+  if (!content) throw Error("本文を取り込んでから始めてください。");
+  const versionId = content.document?.versionId;
+  const source =
+    versionId &&
+    (await documentSources(article.url)).find(
+      (s) => s.currentVersionId === versionId,
+    );
+  const response = await fetch("/api/learning/start", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      url: content.url,
+      title: content.title.trim() || article.title,
+      publishedAt: iso(content.info?.published || article.published),
+      lastModified: (source && source.validators?.lastModified) || null,
+      fetchedAt: iso(content.fetchedAt),
+      text: content.text,
+    }),
+  }).catch(() => {
+    throw Error("開発サーバーに接続できません。");
+  });
+  await throwXRefusal(response);
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result)
+    throw Error(result?.error ?? "開発サーバーの応答を確認できません。");
+  return [
+    outcomes[result.outcome as keyof typeof outcomes],
+    `記録：${result.id}`,
+    result.git,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}

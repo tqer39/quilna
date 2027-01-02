@@ -1,0 +1,299 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, request } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { learningMiddleware } from "../../server/learning-api.mjs";
+import {
+  describeRecord,
+  listRecords,
+  readRecord,
+  saveRecord,
+  startRecord,
+} from "../../server/learning-records.mjs";
+
+const library = new URL("../../server/learning-records.mjs", import.meta.url)
+  .href;
+// 記事はすべて架空。
+const article = (values = {}) => ({
+  url: "https://publisher.example.org/posts/Sample-Article.html",
+  title: "架空の\n記事",
+  publishedAt: null,
+  lastModified: null,
+  fetchedAt: "2026-01-01T00:00:00.000Z",
+  text: "架空の本文",
+  ...values,
+});
+function folder(t) {
+  const root = realpathSync.native(
+    mkdtempSync(join(tmpdir(), "quilna-learning-")),
+  );
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+async function serve(t, root) {
+  const middleware = learningMiddleware(root && { root: () => root });
+  const server = createServer((req, res) => {
+    void middleware(req, res, () => {
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+  const origin = `http://127.0.0.1:${port}`;
+  const send = (body, headers = {}, options = {}) =>
+    new Promise((resolve, reject) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port,
+          path: "/api/learning/start",
+          method: "POST",
+          headers: {
+            Origin: origin,
+            "Content-Type": "application/json",
+            ...headers,
+          },
+          ...options,
+        },
+        async (res) => {
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          const text = Buffer.concat(chunks).toString();
+          resolve({ status: res.statusCode, body: text && JSON.parse(text) });
+        },
+      );
+      req.on("error", reject);
+      req.end(typeof body === "string" ? body : JSON.stringify(body));
+    });
+  return { send, port };
+}
+
+test("同じ版で続けて押しても、同時に押しても、記録は 1 件のまま", async (t) => {
+  const root = folder(t),
+    { send } = await serve(t, root);
+  const answers = await Promise.all([send(article()), send(article())]);
+  answers.push(await send(article()));
+  assert.deepEqual(
+    answers.map((a) => a.status),
+    [200, 200, 200],
+  );
+  assert.deepEqual(answers.map((a) => a.body.outcome).sort(), [
+    "created",
+    "exists",
+    "exists",
+  ]);
+  const { records, problems } = listRecords(root);
+  assert.deepEqual(problems, []);
+  assert.equal(records.length, 1);
+  const [record] = records;
+  assert.match(record.id, /^\d{4}-\d\d-\d\d-sample-article-[\da-f]{12}$/);
+  assert.equal(answers[2].body.id, record.id);
+  assert.equal(record.title, "架空の 記事");
+  assert.equal(record.revision, 1);
+  const [source] = record.sources;
+  assert.equal(
+    source.hash,
+    createHash("sha256").update("架空の本文").digest("hex"),
+  );
+  assert.equal(readFileSync(join(root, source.file), "utf8"), "架空の本文");
+  assert.match(describeRecord(record), /段階: 0 保存した[\s\S]*本文 sources\//);
+  // 組み立て中のフォルダを残さない。
+  assert.deepEqual(readdirSync(join(root, "sources")), [`${source.hash}.txt`]);
+});
+
+test("新しい版は同じ記録に足し、終わった記録は読み直しから再開する", (t) => {
+  const root = folder(t);
+  const { record } = startRecord(root, article());
+  saveRecord(root, record.id, {
+    expectedRevision: 1,
+    add: { stuck: [{ text: "架空の疑問" }] },
+    next: null,
+  });
+  assert.equal(startRecord(root, article()).outcome, "exists");
+  const changed = startRecord(root, article({ text: "直した架空の本文" }));
+  assert.equal(changed.outcome, "updated");
+  assert.equal(changed.record.id, record.id);
+  const current = readRecord(root, record.id);
+  assert.deepEqual(
+    current.sources.map((s) => s.id),
+    ["s1", "s2"],
+  );
+  assert.deepEqual(current.sources[0], record.sources[0]);
+  assert.equal(current.stuck.length, 1);
+  assert.match(current.next, /s2/);
+  // 前の版に戻っても増やさない。ただし、消えた本文は戻す。
+  rmSync(join(root, "sources"), { recursive: true });
+  assert.equal(startRecord(root, article()).outcome, "exists");
+  assert.equal(existsSync(join(root, record.sources[0].file)), true);
+  // 進行中の「次にやること」は変えない。
+  const third = startRecord(root, article({ text: "3 つ目の架空の本文" }));
+  assert.equal(third.record.next, current.next);
+  assert.equal(
+    startRecord(root, article({ url: "https://publisher.example.org/" }))
+      .outcome,
+    "created",
+  );
+  assert.equal(listRecords(root).records.length, 2);
+});
+
+test("別の開発サーバーと同時でも、記録は 1 件のまま", async (t) => {
+  const root = folder(t);
+  const children = Array.from({ length: 4 }, () =>
+    spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import { startRecord } from ${JSON.stringify(library)};
+         console.log(startRecord(${JSON.stringify(root)}, ${JSON.stringify(article())}).outcome);`,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    ),
+  );
+  const outcomes = await Promise.all(
+    children.map(async (child) => {
+      let output = "";
+      child.stdout.on("data", (chunk) => (output += chunk));
+      await once(child, "close");
+      return output.trim();
+    }),
+  );
+  assert.deepEqual(outcomes.sort(), ["created", "exists", "exists", "exists"]);
+  assert.equal(listRecords(root).records.length, 1);
+});
+
+test("別のサイトや転送された要求を断り、何も書かない", async (t) => {
+  const root = folder(t),
+    { send, port } = await serve(t, root);
+  for (const headers of [
+    { Origin: "https://evil.example.org" },
+    { Origin: `http://localhost:${port}` },
+    { Origin: "null" },
+    { Host: `evil.example.org:${port}` },
+    {
+      Host: `evil.example.org:${port}`,
+      Origin: `http://evil.example.org:${port}`,
+    },
+    { "X-Forwarded-For": "192.0.2.1" },
+    { "X-Forwarded-Host": "evil.example.org" },
+  ])
+    assert.equal(
+      (await send(article(), headers)).status,
+      403,
+      JSON.stringify(headers),
+    );
+  assert.equal(
+    (await send(article(), { "Content-Type": "text/plain" })).status,
+    415,
+  );
+  assert.equal((await send("", {}, { method: "GET" })).status, 405);
+  assert.equal(
+    (await send(article(), {}, { path: "/api/learning" })).status,
+    404,
+  );
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test("X の記事と、形の合わない記事を断り、何も書かない", async (t) => {
+  const root = folder(t),
+    { send } = await serve(t, root);
+  for (const url of [
+    "https://x.com/example/status/1",
+    "https://mobile.twitter.com/example",
+    "https://t.co/example",
+  ]) {
+    const refused = await send(article({ url }));
+    assert.equal(refused.status, 422, url);
+    assert.deepEqual(refused.body, { error: "x-access-blocked" });
+  }
+  assert.equal((await send("{")).status, 400);
+  assert.equal(
+    (await send(article({ text: "a".repeat(1024 * 1024) }))).status,
+    413,
+  );
+  for (const values of [
+    { url: "http://publisher.example.org/" },
+    { text: " " },
+    { text: "a".repeat(200_001) },
+    { title: "" },
+    { fetchedAt: null },
+    { id: "個人の目印" },
+  ]) {
+    const refused = await send(article(values));
+    assert.equal(refused.status, 409, Object.keys(values)[0]);
+    assert.match(refused.body.error, /形式/);
+    assert.doesNotMatch(refused.body.error, /個人の目印/);
+  }
+  assert.deepEqual(readdirSync(root), []);
+});
+
+test("学習フォルダを使えない理由を返し、個人のパスは返さない", async (t) => {
+  const root = folder(t),
+    before = process.env.QUILNA_LEARNING_DIR;
+  t.after(() => {
+    if (before === undefined) delete process.env.QUILNA_LEARNING_DIR;
+    else process.env.QUILNA_LEARNING_DIR = before;
+  });
+  const unset = await serve(t);
+  for (const value of ["", join(root, "missing"), process.cwd()]) {
+    process.env.QUILNA_LEARNING_DIR = value;
+    const refused = await unset.send(article());
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /QUILNA_LEARNING_DIR/);
+    assert.ok(!refused.body.error.includes(root));
+  }
+  writeFileSync(join(root, "records"), "フォルダではない");
+  const broken = await (await serve(t, root)).send(article());
+  assert.equal(broken.status, 500);
+  assert.match(broken.body.error, /EEXIST/);
+  assert.ok(!broken.body.error.includes(root));
+});
+
+test("壊れた記録には手を付けず、2 件目も作らない", (t) => {
+  const root = folder(t);
+  const { record } = startRecord(root, article());
+  const path = join(root, "records", record.id, "record.json");
+  writeFileSync(path, "{");
+  assert.throws(() => startRecord(root, article()), /JSON として読めません/);
+  assert.equal(readFileSync(path, "utf8"), "{");
+  assert.equal(readdirSync(join(root, "records")).length, 1);
+});
+
+test("作った記録だけを commit し、本文は git に入れない", async (t) => {
+  const root = folder(t),
+    { send } = await serve(t, root);
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.org");
+  git("config", "commit.gpgsign", "false");
+  git("config", "core.hooksPath", "/dev/null");
+  mkdirSync(join(root, "records/other"), { recursive: true });
+  writeFileSync(join(root, "records/other/note.md"), "作業中");
+  const { body } = await send(article());
+  assert.match(body.git, /push できませんでした/);
+  assert.equal(
+    git("show", "--name-only", "--format=", "HEAD"),
+    `records/${body.id}/record.json`,
+  );
+  const again = await send(article());
+  assert.equal(again.body.git, null);
+  assert.equal(git("rev-list", "--count", "HEAD"), "1");
+});

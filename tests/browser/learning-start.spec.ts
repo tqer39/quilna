@@ -1,0 +1,111 @@
+import { test, expect, type Page } from "@playwright/test";
+import {
+  prepareLearningFolder,
+  readStarted,
+  removeStarted,
+} from "./learning-folder.mjs";
+
+test.beforeEach(prepareLearningFolder);
+
+async function open(page: Page, url: string, imported = true) {
+  await page.addInitScript(() =>
+    localStorage.setItem("quilna.feed.refresh.v1", "0"),
+  );
+  await page.route("**/api/collection", (r) =>
+    r.fulfill({ status: 404, json: {} }),
+  );
+  // 本文の更新確認を外へ出さない。学習の API だけは本物の開発サーバーに届く。
+  await page.route("**/api/feeds/fetch", (r) =>
+    r.fulfill({ status: 502, json: { error: "fetch" } }),
+  );
+  await page.route("**/__learning", (r) =>
+    r.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><title>Learning</title>",
+    }),
+  );
+  await page.goto("/__learning");
+  await page.evaluate(
+    async ({ url, imported }) => {
+      const path = "/src/feed-store.ts";
+      const { openFeedLibrary } = await import(path);
+      const db = await openFeedLibrary();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction("articles", "readwrite");
+        tx.objectStore("articles").put({
+          id: "a",
+          title: "架空の記事",
+          url,
+          feedUrl: "",
+          published: "2026-10-29T00:00:00Z",
+          fetchedAt: "2026-10-30T00:00:00Z",
+          body: "架空の概要。",
+          read: true,
+          saved: true,
+          ...(imported && {
+            content: {
+              text: "架空の本文。",
+              title: "架空の記事",
+              url,
+              language: "ja",
+              fetchedAt: "2026-10-30T00:00:00Z",
+              codeRanges: [],
+            },
+          }),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+    },
+    { url, imported },
+  );
+  await page.goto("/?view=feeds");
+  await page.getByRole("button", { name: "架空の記事", exact: true }).click();
+}
+const start = (page: Page) =>
+  page.getByRole("button", { name: "この記事で学ぶ", exact: true });
+const status = (page: Page) => page.locator("#rss-start-learning-status");
+
+test("同じ版で 2 回押しても、学習記録は 1 件のまま", async ({
+  page,
+}, testInfo) => {
+  const slug = `start-${testInfo.project.name}-${Date.now()}`;
+  try {
+    await open(page, `https://publisher.example.org/${slug}`);
+    await start(page).click();
+    await expect(status(page)).toContainText("学習記録を作りました");
+    await start(page).click();
+    await expect(status(page)).toContainText("すでにあります");
+    // 読み込み直しても、同じ版なら増えない。
+    await page.reload();
+    await start(page).click();
+    await expect(status(page)).toContainText("すでにあります");
+    expect(readStarted(slug)).toEqual([
+      [{ publishedAt: "2026-10-29T00:00:00.000Z", text: "架空の本文。" }],
+    ]);
+    expect(
+      await page.evaluate(
+        () =>
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
+      ),
+    ).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("learning-start.png") });
+  } finally {
+    removeStarted(slug);
+  }
+});
+
+test("X の記事は理由を伝えて断る", async ({ page }) => {
+  await open(page, "https://x.com/example/status/1");
+  await start(page).click();
+  await expect(status(page)).toContainText("Xは自動アクセスを禁じている");
+  await expect(start(page)).toBeEnabled();
+});
+
+test("本文を取り込んでいない記事には、ボタンを出さない", async ({ page }) => {
+  await open(page, "https://publisher.example.org/not-imported", false);
+  await expect(page.locator("#rss-save-article")).toBeVisible();
+  await expect(start(page)).toHaveCount(0);
+});
