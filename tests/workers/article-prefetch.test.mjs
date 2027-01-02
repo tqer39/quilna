@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FeedCollector } from "../../workers/feed-collector.mjs";
+import { fetchCloudFeed } from "../../workers/feed-fetch.mjs";
 import {
   articleLinks,
   robotsAllows,
@@ -593,4 +594,34 @@ test("長いURLでメタデータ上限に達しても本文キューを取得�
     await f.collector.acknowledge({ ids: state.pending.map((p) => p.id) });
   }
   assert.deepEqual(f.fetched, urls.slice(0, initial));
+});
+
+test("an X link or a redirect to X is dropped without a retry", async () => {
+  const sent = [];
+  const send = async (target) => {
+    sent.push(target);
+    return target.endsWith("/robots.txt")
+      ? new Response("User-agent: *", { headers: { "Content-Type": "text/plain" } })
+      : new Response(null, {
+          status: 302,
+          headers: { Location: "https://t.co/example" },
+        });
+  };
+  for (const [link, expected] of [
+    ["https://x.com/example/status/1", []],
+    [a, ["https://news.example.com/robots.txt", a]],
+  ]) {
+    sent.length = 0;
+    const f = fixture({
+      fetchArticle: (url) => fetchCloudFeed(url, { send, allowHTML: true }),
+      fetchRobots: async (url) => (await fetchCloudFeed(url, { send })).xml,
+    });
+    f.state.xml = rss(link);
+    await enable(f);
+    await f.collector.alarm();
+    f.advance(1000);
+    await f.collector.alarm();
+    assert.equal((await f.collector.status()).articleQueued, 0, link);
+    assert.deepEqual(sent, expected);
+  }
 });

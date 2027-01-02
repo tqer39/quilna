@@ -1,5 +1,10 @@
 import { libraryName } from "./library-context";
 import { thumbnailURL } from "./article-thumbnail";
+import {
+  clearThumbnail,
+  loadThumbnail,
+  thumbnailImage,
+} from "./article-thumbnail-loader";
 import { siteIcon } from "./link-preview";
 import { readerIcon } from "./reader-icons";
 import { articleReadingTime } from "./reading-time";
@@ -241,38 +246,17 @@ export class ArticleListView {
     const rows = new Map<string, ReturnType<ArticleListView["createRow"]>>();
     for (const article of state.items) {
       const row = this.rows.get(article.id) ?? this.createRow(article.id);
+      const saved = article.content?.images?.[0]?.data;
       const url =
-        article.content?.images?.[0]?.data ??
+        saved ??
         thumbnailURL(article.thumbnailUrl) ??
         thumbnailURL(article.content?.thumbnailUrl);
       if (row.imageUrl !== url) {
         row.imageUrl = url;
+        clearThumbnail(row.thumbnail);
         row.thumbnail.replaceChildren();
-        if (url) {
-          const img = el("img");
-          img.alt = "";
-          img.loading = "lazy";
-          img.decoding = "async";
-          img.referrerPolicy = "no-referrer";
-          img.addEventListener(
-            "error",
-            () => {
-              const fallback = el(
-                "span",
-                undefined,
-                "rss-thumbnail-unavailable",
-              );
-              fallback.setAttribute("role", "img");
-              fallback.setAttribute("aria-label", "画像を表示できません");
-              fallback.title = "画像を表示できません";
-              fallback.append(readerIcon("imageOff"));
-              img.replaceWith(fallback);
-            },
-            { once: true },
-          );
-          img.src = url;
-          row.thumbnail.append(img);
-        }
+        if (saved) row.thumbnail.append(thumbnailImage(saved));
+        else if (url) loadThumbnail(row.thumbnail, url);
       }
       text(row.facts, state.metadata(article));
       text(row.durationText, articleReadingTime(article));
@@ -321,6 +305,8 @@ export class ArticleListView {
       Array.from(rows.values(), (row) => row.node),
     );
     // Bound retained nodes to the current page, not the whole library.
+    for (const [id, row] of this.rows)
+      if (!rows.has(id)) clearThumbnail(row.thumbnail);
     this.rows = rows;
     // 件数の一行だけを見出しの前に置き、タグ判定などの整理作業は一覧の後ろへ回す。
     const desired: HTMLElement[] = [];

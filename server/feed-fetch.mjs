@@ -11,6 +11,7 @@ import {
   responseValidators,
   validSourceValidators,
 } from "../src/http-validators.mjs";
+import { refuseXAccess, xAccessBlocked } from "../src/x-access.mjs";
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -63,7 +64,7 @@ export function feedURL(value) {
   )
     throw Error("feed-url");
   url.hash = "";
-  return url;
+  return refuseXAccess(url);
 }
 
 // The validated address is pinned to this TLS connection; the original hostname
@@ -197,6 +198,7 @@ export async function fetchPublicFeed(
     allowIcon = false,
     allowImage = false,
     validators,
+    signal: cancelled,
   } = {},
 ) {
   if (
@@ -216,6 +218,12 @@ export async function fetchPublicFeed(
     controller.abort();
     rejectDeadline(Error("feed-timeout"));
   }, timeout);
+  const cancel = () => {
+    controller.abort();
+    rejectDeadline(Error("feed-cancelled"));
+  };
+  cancelled?.addEventListener("abort", cancel, { once: true });
+  if (cancelled?.aborted) cancel();
   try {
     return await Promise.race([
       deadline,
@@ -285,12 +293,14 @@ export async function fetchPublicFeed(
     ]);
   } finally {
     clearTimeout(timer);
+    cancelled?.removeEventListener("abort", cancel);
   }
 }
 
 export function feedMiddleware({
   fetchFeed = fetchPublicFeed,
-  fetchImage = (url) => fetchPublicFeed(url, { allowImage: true }),
+  fetchImage = (url, _validators, signal) =>
+    fetchPublicFeed(url, { allowImage: true, signal }),
   fetchIcon = (url) =>
     fetchPublicFeed(new URL("/favicon.ico", url).href, { allowIcon: true }),
   fetchSource = (url, validators) =>
@@ -318,9 +328,13 @@ export function feedMiddleware({
     if (req.method !== "POST") return send(405, { error: "method" });
     if (req.headers["content-type"] !== "application/json")
       return send(415, { error: "json" });
-    if (active >= 4) return send(429, { error: "busy" });
+    // サムネイルの2件が加わっても、更新・記事・アイコンの取得を妨げない。
+    if (active >= 6) return send(429, { error: "busy" });
     active++;
     const timer = setTimeout(() => req.destroy(), 15000);
+    // 一覧から外れた画像の要求が取り消されたら、受付の枠もすぐに空ける。
+    const closed = new AbortController();
+    res.on("close", () => closed.abort());
     try {
       const chunks = [];
       let size = 0;
@@ -345,7 +359,8 @@ export function feedMiddleware({
           (body.discover !== true || !validSourceValidators(body.validators))
         )
           throw Error("feed-validators");
-      } catch {
+      } catch (error) {
+        if (error?.message === xAccessBlocked) throw error;
         return send(400, { error: "url" });
       }
       const result = await (
@@ -356,11 +371,13 @@ export function feedMiddleware({
             : body.discover === true
               ? fetchSource
               : fetchFeed
-      )(body.url, body.validators);
+      )(body.url, body.validators, closed.signal);
       return send(200, result);
     } catch (error) {
       if (!res.destroyed) {
-        if (
+        if (error?.message === xAccessBlocked)
+          send(422, { error: xAccessBlocked });
+        else if (
           error?.message === "feed-response" &&
           [404, 410].includes(error.status)
         )

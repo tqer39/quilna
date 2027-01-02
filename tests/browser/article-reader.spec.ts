@@ -1725,3 +1725,38 @@ test("syntax rendering preserves literal text and safely falls back for large an
   expect(results[4].colored).toBe(false);
   expect(results[5].colored).toBe(false);
 });
+
+const xNotice =
+  "Xは自動アクセスを禁じているため、Quilnaでは取得しません。Xで開いて読んでください。";
+test("XのURLは理由を示し、リンクだけを残してXで開けるようにする", async ({
+  page,
+}) => {
+  const xURL = "https://x.com/example/status/1";
+  await page.route("**/api/feeds/fetch", (route) =>
+    route.fulfill({ status: 422, json: { error: "x-access-blocked" } }),
+  );
+  await page.goto("/?view=feeds");
+  await page.getByLabel("サイト・RSSのURL").fill(xURL);
+  await page
+    .getByRole("button", { name: "フィードを探す", exact: true })
+    .click();
+  await expect(page.locator(".rss-discovery")).toContainText(xNotice);
+  await page
+    .getByRole("button", { name: "記事として取り込む", exact: true })
+    .click();
+  await expect(page.locator(".rss-content-note").first()).toContainText(
+    xNotice,
+  );
+  await expect(page.locator(`a[href="${xURL}"]`).first()).toBeVisible();
+});
+test("リンクのプレビューもXを取得しない理由を示す", async ({ page }) => {
+  await page.route("**/api/feeds/fetch", (route) =>
+    route.fulfill({ status: 422, json: { error: "x-access-blocked" } }),
+  );
+  await page.goto("/?view=feeds");
+  await page.evaluate(async () => {
+    const path = "/src/link-preview.ts";
+    await (await import(path)).showLinkPreview("https://x.com/example");
+  });
+  await expect(page.locator(".rss-link-preview")).toContainText(xNotice);
+});

@@ -3,6 +3,7 @@ import { hash, bytes } from "./crypto.mjs";
 import { libraryStatus } from "./library-status.mjs";
 import { topicTextbookContract } from "../server/topic-textbook-contract.mjs";
 import { publicDocuments, publicDocumentPaths } from "./public-documents.mjs";
+import { xAccessBlocked } from "../src/x-access.mjs";
 import { topicJobPayloads, topicJobDispatches } from "./topic-job-commands.mjs";
 import { topicPreparationInputSchema } from "../src/topic-preparation-protocol.ts";
 import {
@@ -577,6 +578,8 @@ export async function handleAccount(
           [404, 410].includes(error.status)
         )
           return json(error.status, { error: "source-unavailable" });
+        if (error?.message === xAccessBlocked)
+          return json(422, { error: xAccessBlocked });
         throw error;
       }
     }
@@ -715,6 +718,7 @@ export async function handleAccount(
       "collection-conflict",
       "collection-capacity",
       "feed-host-unsupported",
+      xAccessBlocked,
       "snapshot-missing",
       "snapshot-invalid",
     ];

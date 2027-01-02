@@ -386,3 +386,165 @@ test("favicon transport only returns bounded raster data and retains public redi
     /feed-validators/,
   );
 });
+
+const xURLs = [
+  "https://x.com/example/status/1",
+  "https://X.COM/example",
+  "https://x.com./example",
+  "https://www.x.com/example",
+  "https://twitter.com/example",
+  "https://Mobile.Twitter.com./example",
+  "https://t.co/example",
+  "https://sub.t.co/example",
+];
+
+test("cloud fetch refuses X hosts before sending, without matching similar names", async () => {
+  const sent = [];
+  const send = async (target) => {
+    sent.push(target);
+    return new Response(xml, { headers: { "Content-Type": "text/xml" } });
+  };
+  for (const value of xURLs)
+    for (const mode of [{}, { allowHTML: true }, { allowIcon: true }, { allowImage: true }])
+      await assert.rejects(
+        fetchCloudFeed(value, { send, ...mode }),
+        /^Error: x-access-blocked$/,
+        value,
+      );
+  assert.deepEqual(sent, []);
+  const similar = [
+    "https://notx.com/rss",
+    "https://x.com.example.org/rss",
+    "https://nottwitter.com/rss",
+    "https://not-t.co/rss",
+    "https://x.company/rss",
+    "https://example.org/x.com",
+  ];
+  for (const value of similar) await fetchCloudFeed(value, { send });
+  assert.deepEqual(sent, similar);
+});
+
+test("cloud fetch checks every redirect for X hosts before following it", async () => {
+  for (const target of xURLs) {
+    const sent = [];
+    await assert.rejects(
+      fetchCloudFeed("https://feeds.example.org/rss", {
+        send: async (value) => {
+          sent.push(value);
+          return new Response(null, {
+            status: 302,
+            headers: {
+              Location:
+                sent.length === 1 ? "https://second.example.org/rss" : target,
+            },
+          });
+        },
+      }),
+      /^Error: x-access-blocked$/,
+      target,
+    );
+    assert.deepEqual(sent, [
+      "https://feeds.example.org/rss",
+      "https://second.example.org/rss",
+    ]);
+  }
+});
+
+test("cloud collection refuses X sources without changing settings or spending requests", async () => {
+  const f = fixture();
+  await assert.rejects(
+    f.collector.configure({
+      expectedRevision: 0,
+      interval: 15,
+      urls: ["https://x.com/example"],
+    }),
+    /^Error: x-access-blocked$/,
+  );
+  await assert.rejects(
+    f.collector.source({ url: "https://t.co/example", discover: true }),
+    /^Error: x-access-blocked$/,
+  );
+  assert.equal(f.storage.data.size, 0);
+  assert.equal(f.calls(), 0);
+});
+
+test("collection can be stopped or trimmed while an earlier X source is still saved", async () => {
+  const f = fixture();
+  const saved = "https://x.com/example";
+  await f.collector.configure({ expectedRevision: 0, interval: 15, urls: [url] });
+  const state = f.storage.data.get("rss:state");
+  state.feeds.push({ ...state.feeds[0], url: saved });
+  const stopped = await f.collector.configure({
+    expectedRevision: 1,
+    interval: 0,
+    urls: [url, saved],
+  });
+  assert.equal(stopped.interval, 0);
+  assert.equal(f.storage.data.has("alarm"), false);
+  const trimmed = await f.collector.configure({
+    expectedRevision: 2,
+    interval: 0,
+    urls: [saved],
+  });
+  assert.deepEqual(
+    trimmed.feeds.map((feed) => feed.url),
+    [saved],
+  );
+});
+
+test("a source that redirects to X reports the refusal and is not retried while others continue", async () => {
+  const redirecting = "https://news.example.org/rss";
+  const fetched = [];
+  const f = fixture({
+    fetchFeed: async (address) => {
+      fetched.push(address);
+      if (address === redirecting) throw Error("x-access-blocked");
+      return { url: address, xml };
+    },
+  });
+  await f.collector.configure({
+    expectedRevision: 0,
+    interval: 15,
+    urls: [redirecting],
+  });
+  await f.collector.alarm();
+  const refused = await f.collector.status();
+  assert.equal(refused.feeds[0].error, "x-access-blocked");
+  assert.equal(f.storage.data.has("alarm"), false);
+  await f.collector.configure({
+    expectedRevision: 1,
+    interval: 15,
+    urls: [redirecting, url],
+  });
+  for (let i = 0; i < 3; i++) {
+    await f.restart().alarm();
+    f.advance(60 * 60_000);
+  }
+  assert.deepEqual(fetched, [redirecting, url, url, url]);
+  // 登録し直すと、転送をやめた配信元を改めて確かめられる。
+  await f.collector.configure({ expectedRevision: 2, interval: 15, urls: [url] });
+  await f.collector.configure({
+    expectedRevision: 3,
+    interval: 15,
+    urls: [redirecting],
+  });
+  await f.collector.alarm();
+  assert.equal(fetched.at(-1), redirecting);
+});
+
+test("thumbnail requests have their own limit and cannot use up article requests", async (t) => {
+  t.mock.method(globalThis, "fetch", async (_target, init) =>
+    init.headers.Accept.startsWith("image/")
+      ? new Response(Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]))
+      : new Response(xml, { headers: { "Content-Type": "text/xml" } }),
+  );
+  const f = fixture();
+  const cover = "https://news.example.org/cover.png";
+  const thumbnail = { url: cover, image: true, thumbnail: true };
+  for (let i = 0; i < 20; i++)
+    assert.match((await f.collector.source(thumbnail)).image, /^data:image/);
+  await assert.rejects(f.collector.source(thumbnail), /rate-limit/);
+  for (let i = 0; i < 20; i++) await f.collector.source({ url });
+  await assert.rejects(f.collector.source({ url }), /rate-limit/);
+  await assert.rejects(f.collector.source({ url, thumbnail: true }));
+});

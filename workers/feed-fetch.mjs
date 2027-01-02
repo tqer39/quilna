@@ -11,6 +11,7 @@ import {
   responseValidators,
   validSourceValidators,
 } from "../src/http-validators.mjs";
+import { refuseXAccess } from "../src/x-access.mjs";
 export function cloudFeedURL(value, blockedHosts = []) {
   if (typeof value !== "string" || value.length > 2048) throw Error("feed-url");
   const url = new URL(value);
@@ -33,6 +34,12 @@ export function cloudFeedURL(value, blockedHosts = []) {
     throw Error("feed-host-unsupported");
   url.hash = "";
   return url;
+}
+
+// Kept apart from cloudFeedURL, which also identifies stored documents: those
+// must stay readable and deletable even when their source may not be fetched.
+export function cloudFetchURL(value, blockedHosts) {
+  return refuseXAccess(cloudFeedURL(value, blockedHosts));
 }
 
 function retryAfterSeconds(value) {
@@ -75,7 +82,7 @@ export async function fetchCloudFeed(
     return await Promise.race([
       deadline,
       (async () => {
-        let url = cloudFeedURL(value, blockedHosts);
+        let url = cloudFetchURL(value, blockedHosts);
         for (let redirects = 0; redirects <= 3; redirects++) {
           const condition = conditionalHeaders(url.href, validators);
           const response = await send(url.href, {
@@ -95,7 +102,7 @@ export async function fetchCloudFeed(
             await response.body?.cancel();
             const location = response.headers.get("Location");
             if (!location) throw Error("feed-redirect");
-            url = cloudFeedURL(new URL(location, url).href, blockedHosts);
+            url = cloudFetchURL(new URL(location, url).href, blockedHosts);
             continue;
           }
           const received = responseValidators(

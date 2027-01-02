@@ -1114,15 +1114,6 @@
   border-radius: 5px;
 }
 
-.rss-thumbnail-unavailable {
-  display: grid;
-  place-items: center;
-  height: 100%;
-  background: var(--viewer-soft);
-  color: var(--viewer-muted);
-  border-radius: 5px;
-}
-
 .rss-source-text .rss-imported-image {
   display: block;
   max-width: 100%;

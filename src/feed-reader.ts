@@ -102,6 +102,7 @@ import "./reader-experience.css";
 import "./reader-layout.css";
 import { parseFeed, type Feed, type FeedArticle } from "./feed-parser";
 import { discoverFeeds, sourceURL, type FeedCandidate } from "./feed-discovery";
+import { throwXRefusal, xAccessBlocked, xAccessNotice } from "./x-access.mjs";
 import {
   openFeedLibrary,
   readFeedLibrary,
@@ -1103,13 +1104,16 @@ export async function feedReader(root: HTMLElement) {
     cloudCheck.disabled = cloudBusy || !db;
     cloudInterval.disabled = cloudArticles.disabled = cloudBusy;
     cloudLogin.hidden = !cloudError.includes("ログインが必要");
+    const refusedFeeds = (cloudState?.feeds ?? [])
+      .filter((feed) => feed.error === xAccessBlocked)
+      .map((feed) => feed.url);
     cloudNotice.textContent = cloudBusy
       ? "クラウドの処理中です…"
       : (cloudError &&
           `${cloudError}${cloudRetryCount ? " 接続の回復を待って自動的に再確認します。" : ""}`) ||
         (!cloudState?.available
           ? "クラウド収集はまだ利用できません。現在は画面表示中の更新のみです。"
-          : `${cloudState.interval ? `クラウドで${cloudState.interval}分ごとに収集を設定済み` : "クラウド収集は停止中"}。未取り込みの取得結果：${cloudState.pending.length}件。${cloudState.articles ? `本文の先行取得：待機${cloudState.articleQueued}件・未取り込み${cloudState.articlePending.length}件。` : ""}${failures.length ? `取り込めない取得結果：${failures.length}件。下の理由を確認してください。` : ""}${cloudState.blocked ? "保存上限に達したため収集を一時停止しています。取得済みの記事を取り込んでください。" : ""}${cloudState.feeds.some((feed) => feed.error) ? "取得に失敗した配信元があります。再試行を待っています。" : ""} ${cloudState.sourcePolicy === "public-https" ? "公開HTTPSのサイト・RSSに対応します。ログインが必要なページや配信元側の制限により取得できない場合があります。" : `対応する配信元：${cloudState.hosts.join("、")}。`}追加した購読先は「設定を更新」でクラウドに反映できます。`);
+          : `${cloudState.interval ? `クラウドで${cloudState.interval}分ごとに収集を設定済み` : "クラウド収集は停止中"}。未取り込みの取得結果：${cloudState.pending.length}件。${cloudState.articles ? `本文の先行取得：待機${cloudState.articleQueued}件・未取り込み${cloudState.articlePending.length}件。` : ""}${failures.length ? `取り込めない取得結果：${failures.length}件。下の理由を確認してください。` : ""}${cloudState.blocked ? "保存上限に達したため収集を一時停止しています。取得済みの記事を取り込んでください。" : ""}${cloudState.feeds.some((feed) => feed.error && feed.error !== xAccessBlocked) ? "取得に失敗した配信元があります。再試行を待っています。" : ""}${refusedFeeds.length ? `${xAccessNotice}収集を止めた配信元：${refusedFeeds.join("、")}。` : ""} ${cloudState.sourcePolicy === "public-https" ? "公開HTTPSのサイト・RSSに対応します。ログインが必要なページや配信元側の制限により取得できない場合があります。" : `対応する配信元：${cloudState.hosts.join("、")}。`}追加した購読先は「設定を更新」でクラウドに反映できます。`);
   }
   function acceptCloudState(next: CloudCollectionState) {
     if (cloudState?.account !== next.account)
@@ -1627,6 +1631,7 @@ export async function feedReader(root: HTMLElement) {
       }),
       signal,
     });
+    await throwXRefusal(response);
     if (!response.ok)
       throw Error(
         response.status === 404
@@ -2473,14 +2478,18 @@ export async function feedReader(root: HTMLElement) {
             } else
               details.push({ text: "クラウドの取得はまだ成功していません。" });
           }
-          details.push({
-            text: remoteFeed
-              ? `クラウドの次回更新の目安 ${date(new Date(remoteFeed.nextAt).toISOString())}`
-              : "この配信元はクラウド未登録です。設定を更新してください。",
-          });
+          const refused = remoteFeed?.error === xAccessBlocked;
+          if (!refused)
+            details.push({
+              text: remoteFeed
+                ? `クラウドの次回更新の目安 ${date(new Date(remoteFeed.nextAt).toISOString())}`
+                : "この配信元はクラウド未登録です。設定を更新してください。",
+            });
           if (remoteFeed?.error)
             details.push({
-              text: "クラウドで取得できませんでした。既存の記事を保持して再試行を待っています。",
+              text: refused
+                ? xAccessNotice
+                : "クラウドで取得できませんでした。既存の記事を保持して再試行を待っています。",
               error: true,
             });
         } else if (
