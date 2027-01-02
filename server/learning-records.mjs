@@ -438,12 +438,21 @@ export async function startRecord(
     mkdirSync(join(root, name), { recursive: true });
   const work = await lockArticle(root, key, wait);
   try {
-    // 名前で見つければ、壊れた記録でも 2 件目を作らずに断れる。
-    let id =
-      readdirSync(records).find((name) => name.endsWith(`-${key}`)) ??
-      listRecords(root).records.find((r) =>
-        r.sources.some((s) => withoutFragment(s.url) === article.url),
-      )?.id;
+    const matches = listRecords(root).records.filter((r) =>
+      r.sources.some((s) => withoutFragment(s.url) === article.url),
+    );
+    // 名前でも探せば、壊れた記録でも 2 件目を作らずに断れる。
+    const candidates = new Set([
+      ...matches.map((r) => r.id),
+      ...readdirSync(records).filter((name) => name.endsWith(`-${key}`)),
+    ]);
+    // フラグメント違いの記録が複数あっても、同じ本文なら、その記録を使う。
+    let id = matches.find((r) => r.sources.some((s) => s.hash === hash))?.id;
+    if (id === undefined && candidates.size > 1)
+      throw Error(
+        `この記事の学習記録が複数あり、どれに新しい版を足すか決められません（${[...candidates].join("、")}）。何も書いていません。続ける記録だけを残し、ほかを records の外へ移してから、もう一度押してください。`,
+      );
+    id ??= [...candidates][0];
     if (id === undefined) {
       keepBody(root, work, source.file, bytes, hash);
       const time = now(),

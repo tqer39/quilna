@@ -29,11 +29,11 @@ QUILNA_LEARNING_DIR=/absolute/path/to/private/folder npm run dev
 
 On an article whose text has been imported, press 「この記事で学ぶ」. It writes the original text to `sources/` and creates a record without questions. The record holds the article's URL, title, dates, and the SHA-256 of the text.
 
-- Pressing it again for the same text keeps one record, even from two development servers at once. Articles are matched by URL without the `#` fragment. If a record you named by hand is broken and its URL cannot be read, a second record is created.
-- Pressing it again for the same text restores missing text at the `file` path in the record. If a hand-named file with different content, or a link, is at that path, it refuses instead of overwriting.
+- Pressing it again for the same text keeps one record, even from two development servers at once. Articles are matched by URL without the `#` fragment. If several records already share that URL, the one holding the same text is used; if none does, it writes nothing, refuses, and the page lists the candidate IDs. If a record you named by hand is broken and its URL cannot be read, a second record is created.
+- Pressing it again for the same text restores missing text at the `file` path in the record that holds that version. If a hand-named file with different content, or a link, is at that path, it refuses instead of overwriting.
 - If it is killed while writing the record and text (between taking and releasing the article's lock), `sources/.start-…` remains and only that article is refused from then on. The page names the folder to delete. Being killed during the Git step that follows does not leave it.
 - To resume by saying 「続き」 (continue) in a chat, put instructions to run `show` in the private folder itself, for example in its `CLAUDE.md`.
-- If the text has changed, the new version is added to the same record. Past answers stay as they are.
+- If the text has changed and the URL has one record, the new version is added to that record. Past answers stay as they are.
 - X articles are refused. Articles without imported text do not show the button.
 - This API exists only in the development server. It accepts requests only from `127.0.0.1` and the same page; deployed builds contain neither the button nor the API.
 

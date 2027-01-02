@@ -314,6 +314,80 @@ test("URL のフラグメントだけが違う記事は、同じ記録として�
   assert.equal(listRecords(root).records.length, 2);
 });
 
+test("フラグメントだけが違う記録が複数あれば、同じ本文の記録を選び、決められなければ断る", async (t) => {
+  const { url } = article();
+  const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+  const named = (value) =>
+    `2026-01-01-sample-article-${sha256(value).slice(0, 12)}`;
+  for (const [oneId, twoId] of [
+    [named(`${url}#one`), named(`${url}#two`)],
+    ["manual-one", "manual-two"],
+    // ID の末尾が一致していても、本文が違えば選ばない。
+    ["manual-one", named(url)],
+  ]) {
+    const root = folder(t),
+      { send } = await serve(t, root);
+    const { record } = await startRecord(root, article());
+    rmSync(join(root, "records", record.id), { recursive: true });
+    rmSync(join(root, "sources"), { recursive: true });
+    const put = (id, fragment, text, values) => {
+      const directory = join(root, "records", id);
+      mkdirSync(directory);
+      const [source] = record.sources;
+      writeFileSync(
+        join(directory, "record.json"),
+        JSON.stringify({
+          ...record,
+          id,
+          sources: [
+            {
+              ...source,
+              url: url + fragment,
+              hash: sha256(text),
+              file: `sources${fragment.replace("#", "/")}.txt`,
+            },
+          ],
+          ...values,
+        }),
+      );
+      return () => readFileSync(join(directory, "record.json"), "utf8");
+    };
+    const at = "2026-01-01T00:00:00.000Z";
+    const one = put(oneId, "#one", "1 つ目の架空の本文", { updatedAt: at });
+    // 回答済みで終わっていて、更新日時はこちらが新しい。
+    const two = put(twoId, "#two", "2 つ目の架空の本文", {
+      updatedAt: "2026-01-02T00:00:00.000Z",
+      revision: 3,
+      next: null,
+      questions: [
+        { id: "q1", at, sourceId: "s1", prompt: "問い", expected: "答え" },
+      ],
+      attempts: [{ id: "a1", at, questionId: "q1", answer: "架空の回答" }],
+    });
+    const before = [one(), two()];
+    const again = await send(
+      article({ url: `${url}#one`, text: "1 つ目の架空の本文" }),
+    );
+    assert.equal(again.body.outcome, "exists", again.body.error);
+    assert.equal(again.body.id, oneId);
+    assert.equal(
+      readFileSync(join(root, "sources/one.txt"), "utf8"),
+      "1 つ目の架空の本文",
+    );
+    assert.deepEqual([one(), two()], before);
+
+    const files = readdirSync(root, { recursive: true }).sort();
+    const refused = await send(
+      article({ url: `${url}#one`, text: "3 つ目の架空の本文" }),
+    );
+    assert.equal(refused.status, 409);
+    assert.ok(refused.body.error.includes(oneId));
+    assert.ok(refused.body.error.includes(twoId));
+    assert.deepEqual([one(), two()], before);
+    assert.deepEqual(readdirSync(root, { recursive: true }).sort(), files);
+  }
+});
+
 test("止まったままの作業があれば、待つのをやめて消し方を伝える", async (t) => {
   const root = folder(t);
   const { record } = await startRecord(root, article());
