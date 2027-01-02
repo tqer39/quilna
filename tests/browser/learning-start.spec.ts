@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readStarted, removeStarted } from "./learning-folder.mjs";
 
-async function open(page: Page, url: string, imported = true) {
+async function open(page: Page, url: string, imported = true, origin = "") {
   await page.addInitScript(() =>
     localStorage.setItem("quilna.feed.refresh.v1", "0"),
   );
@@ -18,7 +18,7 @@ async function open(page: Page, url: string, imported = true) {
       body: "<!doctype html><title>Learning</title>",
     }),
   );
-  await page.goto("/__learning");
+  await page.goto(`${origin}/__learning`);
   await page.evaluate(
     async ({ url, imported }) => {
       const path = "/src/feed-store.ts";
@@ -54,7 +54,7 @@ async function open(page: Page, url: string, imported = true) {
     },
     { url, imported },
   );
-  await page.goto("/?view=feeds");
+  await page.goto(`${origin}/?view=feeds`);
   await page.getByRole("button", { name: "架空の記事", exact: true }).click();
 }
 const start = (page: Page) =>
@@ -107,4 +107,18 @@ test("本文を取り込んでいない記事には、ボタンを出さない",
   await open(page, "https://publisher.example.org/not-imported", false);
   await expect(page.locator("#rss-save-article")).toBeVisible();
   await expect(start(page)).toHaveCount(0);
+});
+
+test("localhost で開いていれば、127.0.0.1 で開くよう案内する", async ({
+  page,
+  baseURL,
+}) => {
+  await open(
+    page,
+    "https://publisher.example.org/localhost",
+    true,
+    baseURL!.replace("127.0.0.1", "localhost"),
+  );
+  await start(page).click();
+  await expect(status(page)).toContainText(`${baseURL} で開き直して`);
 });

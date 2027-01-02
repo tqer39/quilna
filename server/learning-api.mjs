@@ -29,7 +29,7 @@ export function learningMiddleware({ root = learningRoot } = {}) {
         return send(400, { error: "記事を JSON として読めません。" });
       }
       const folder = root();
-      const { record, outcome } = startRecord(folder, article);
+      const { record, outcome } = await startRecord(folder, article);
       // 前に失敗した commit や push も、押し直せばやり直せる。
       const git = await share(folder, record.id);
       return send(200, { id: record.id, outcome, git });

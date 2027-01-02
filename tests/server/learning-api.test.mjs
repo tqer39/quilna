@@ -4,14 +4,17 @@ import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  statSync,
+  renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, request } from "node:http";
@@ -121,24 +124,27 @@ test("同じ版で続けて押しても、同時に押しても、記録は 1 �
   assert.deepEqual(readdirSync(join(root, "sources")), [`${source.hash}.txt`]);
 });
 
-test("新しい版は同じ記録に足し、終わった記録は読み直しから再開する", (t) => {
+test("新しい版は同じ記録に足し、終わった記録は読み直しから再開する", async (t) => {
   const root = folder(t);
-  const { record } = startRecord(root, article());
+  const { record } = await startRecord(root, article());
   saveRecord(root, record.id, {
     expectedRevision: 1,
     add: { stuck: [{ text: "架空の疑問" }] },
     next: null,
   });
-  assert.equal(startRecord(root, article()).outcome, "exists");
+  assert.equal((await startRecord(root, article())).outcome, "exists");
   // 本文の書き込みはディスクの同期で開発サーバーを止めるので、残っていれば書き直さない。
   const body = join(root, record.sources[0].file),
     { ino } = statSync(body);
-  startRecord(root, article());
+  await startRecord(root, article());
   assert.equal(statSync(body).ino, ino);
   writeFileSync(body, "壊れた本文");
-  startRecord(root, article());
+  await startRecord(root, article());
   assert.equal(readFileSync(body, "utf8"), "架空の本文");
-  const changed = startRecord(root, article({ text: "直した架空の本文" }));
+  const changed = await startRecord(
+    root,
+    article({ text: "直した架空の本文" }),
+  );
   assert.equal(changed.outcome, "updated");
   assert.equal(changed.record.id, record.id);
   const current = readRecord(root, record.id);
@@ -151,14 +157,21 @@ test("新しい版は同じ記録に足し、終わった記録は読み直し�
   assert.match(current.next, /s2/);
   // 前の版に戻っても増やさない。ただし、消えた本文は戻す。
   rmSync(join(root, "sources"), { recursive: true });
-  assert.equal(startRecord(root, article()).outcome, "exists");
+  assert.equal((await startRecord(root, article())).outcome, "exists");
   assert.equal(existsSync(join(root, record.sources[0].file)), true);
   // 進行中の「次にやること」は変えない。
-  const third = startRecord(root, article({ text: "3 つ目の架空の本文" }));
+  const third = await startRecord(
+    root,
+    article({ text: "3 つ目の架空の本文" }),
+  );
   assert.equal(third.record.next, current.next);
   assert.equal(
-    startRecord(root, article({ url: "https://publisher.example.org/" }))
-      .outcome,
+    (
+      await startRecord(
+        root,
+        article({ url: "https://publisher.example.org/" }),
+      )
+    ).outcome,
     "created",
   );
   assert.equal(listRecords(root).records.length, 2);
@@ -173,7 +186,7 @@ test("別の開発サーバーと同時でも、記録は 1 件のまま", async
         "--input-type=module",
         "-e",
         `import { startRecord } from ${JSON.stringify(library)};
-         console.log(startRecord(${JSON.stringify(root)}, ${JSON.stringify(article())}).outcome);`,
+         console.log((await startRecord(${JSON.stringify(root)}, ${JSON.stringify(article())})).outcome);`,
       ],
       { stdio: ["ignore", "pipe", "inherit"] },
     ),
@@ -188,6 +201,146 @@ test("別の開発サーバーと同時でも、記録は 1 件のまま", async
   );
   assert.deepEqual(outcomes.sort(), ["created", "exists", "exists", "exists"]);
   assert.equal(listRecords(root).records.length, 1);
+});
+
+// 別の開発サーバーが割り込む時点を、日時を決めるところに固定する。
+function interrupted(root, value, other) {
+  let second;
+  const first = startRecord(root, value, {
+    now() {
+      second ??= Promise.resolve(
+        startRecord(root, value, { now: () => new Date(other) }),
+      );
+      return new Date("2026-01-01T12:00:00Z");
+    },
+  });
+  return Promise.resolve(first).then(async (r) => [
+    r.outcome,
+    (await second).outcome,
+  ]);
+}
+
+test("日付をまたいで同時に始めても、記録は 1 件のまま", async (t) => {
+  const root = folder(t);
+  assert.deepEqual(await interrupted(root, article(), "2026-01-03T12:00:00Z"), [
+    "created",
+    "exists",
+  ]);
+  const { records } = listRecords(root);
+  assert.equal(records.length, 1);
+  assert.match(records[0].id, /^2026-01-01-/);
+});
+
+test("同じ新しい版を同時に足しても、片方だけが足し、もう片方はあると返す", async (t) => {
+  const root = folder(t);
+  await startRecord(root, article());
+  const changed = article({ text: "直した架空の本文" });
+  assert.deepEqual(await interrupted(root, changed, "2026-01-03T12:00:00Z"), [
+    "updated",
+    "exists",
+  ]);
+  const [record] = listRecords(root).records;
+  assert.equal(record.revision, 2);
+  assert.equal(record.sources.length, 2);
+});
+
+test("止まったままの作業があれば、待つのをやめて消し方を伝える", async (t) => {
+  const root = folder(t);
+  const { record } = await startRecord(root, article());
+  const lock = `.start-${record.id.slice(-12)}`;
+  mkdirSync(join(root, "sources", lock));
+  await assert.rejects(
+    async () => startRecord(root, article({ text: "別の本文" }), { wait: 100 }),
+    ({ message }) =>
+      message.includes(`sources/${lock}`) && !message.includes(root),
+  );
+  assert.equal(existsSync(join(root, "sources", lock)), true);
+  assert.deepEqual(readRecord(root, record.id), record);
+  // 別の記事は止めない。
+  const other = article({ url: "https://publisher.example.org/other" });
+  assert.equal((await startRecord(root, other)).outcome, "created");
+});
+
+test("保存先がリンクなら、フォルダの外にも git にも本文を出さない", async (t) => {
+  for (const place of ["outside", "records/sample", "records"]) {
+    const root = folder(t),
+      outside = folder(t),
+      { send } = await serve(t, root);
+    const git = (...args) =>
+      execFileSync("git", ["-C", root, ...args], { encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.org");
+    git("config", "commit.gpgsign", "false");
+    git("config", "core.hooksPath", "/dev/null");
+    mkdirSync(join(root, "records/sample"), { recursive: true });
+    const target = place === "outside" ? outside : join(root, place);
+    symlinkSync(target, join(root, "sources"));
+    const before = readdirSync(target);
+    const refused = await send(article());
+    assert.equal(refused.status, 409, place);
+    assert.match(refused.body.error, /sources/);
+    assert.ok(!refused.body.error.includes(root));
+    assert.deepEqual(readdirSync(target), before);
+    assert.equal(git("status", "--porcelain", "--", "records"), "");
+    assert.equal(git("ls-files"), "");
+  }
+  // 記録の側がリンクでも断る。
+  const root = folder(t),
+    outside = folder(t);
+  symlinkSync(outside, join(root, "records"));
+  await assert.rejects(async () => startRecord(root, article()), /records/);
+  assert.deepEqual(readdirSync(outside), []);
+  assert.deepEqual(readdirSync(root), ["records"]);
+});
+
+test("記録が本文のフォルダへのリンクなら断る", async (t) => {
+  const root = folder(t);
+  const { record } = await startRecord(root, article());
+  const path = join(root, "records", record.id);
+  renameSync(path, join(root, "sources", "moved"));
+  symlinkSync(join(root, "sources", "moved"), path);
+  const before = readdirSync(join(root, "sources"));
+  await assert.rejects(
+    async () => startRecord(root, article({ text: "直した架空の本文" })),
+    /実際のフォルダではありません/,
+  );
+  assert.deepEqual(readdirSync(join(root, "sources")), before);
+});
+
+test("手で名付けた本文が消えていれば、記録にある場所へ戻す", async (t) => {
+  const root = folder(t),
+    outside = folder(t);
+  const { record } = await startRecord(root, article());
+  const [source] = record.sources,
+    manual = join(root, "sources/manual.txt"),
+    hashed = join(root, source.file);
+  writeFileSync(
+    join(root, "records", record.id, "record.json"),
+    JSON.stringify({
+      ...record,
+      sources: [{ ...source, file: "sources/manual.txt" }],
+    }),
+  );
+  rmSync(hashed);
+  assert.equal((await startRecord(root, article())).outcome, "exists");
+  assert.equal(readFileSync(manual, "utf8"), "架空の本文");
+  assert.equal(existsSync(hashed), false);
+  // 手で直したかもしれない内容は、git にもないので上書きしない。
+  writeFileSync(manual, "手で書いた内容");
+  await assert.rejects(
+    async () => startRecord(root, article()),
+    /sources\/manual\.txt/,
+  );
+  assert.equal(readFileSync(manual, "utf8"), "手で書いた内容");
+  // リンクの先には書かない。
+  rmSync(manual);
+  symlinkSync(join(outside, "body.txt"), manual);
+  await assert.rejects(
+    async () => startRecord(root, article()),
+    /sources\/manual\.txt/,
+  );
+  assert.deepEqual(readdirSync(outside), []);
 });
 
 test("別のサイトや転送された要求を断り、何も書かない", async (t) => {
@@ -276,16 +429,16 @@ test("学習フォルダを使えない理由を返し、個人のパスは返�
     assert.match(refused.body.error, /QUILNA_LEARNING_DIR/);
     assert.ok(!refused.body.error.includes(root));
   }
-  writeFileSync(join(root, "records"), "フォルダではない");
+  chmodSync(root, 0o500);
   const broken = await (await serve(t, root)).send(article());
   assert.equal(broken.status, 500);
-  assert.match(broken.body.error, /EEXIST/);
+  assert.match(broken.body.error, /EACCES/);
   assert.ok(!broken.body.error.includes(root));
 });
 
-test("ボタン以外で作った ID の記録も、記事の URL で見つけて使う", (t) => {
+test("ボタン以外で作った ID の記録も、記事の URL で見つけて使う", async (t) => {
   const root = folder(t);
-  const { record } = startRecord(root, article());
+  const { record } = await startRecord(root, article());
   const old = join(root, "records/sample");
   mkdirSync(old);
   writeFileSync(
@@ -295,18 +448,24 @@ test("ボタン以外で作った ID の記録も、記事の URL で見つけ�
   rmSync(join(root, "records", record.id), { recursive: true });
   // 転送先が変わっても、同じ記事として扱う。
   const moved = article({ contentUrl: "https://moved.example.org/a" });
-  assert.equal(startRecord(root, moved).outcome, "exists");
-  const changed = startRecord(root, { ...moved, text: "直した架空の本文" });
+  assert.equal((await startRecord(root, moved)).outcome, "exists");
+  const changed = await startRecord(root, {
+    ...moved,
+    text: "直した架空の本文",
+  });
   assert.equal(changed.record.id, "sample");
   assert.equal(listRecords(root).records.length, 1);
 });
 
-test("壊れた記録には手を付けず、2 件目も作らない", (t) => {
+test("ボタンで作った記録が壊れていれば、手を付けず、2 件目も作らない", async (t) => {
   const root = folder(t);
-  const { record } = startRecord(root, article());
+  const { record } = await startRecord(root, article());
   const path = join(root, "records", record.id, "record.json");
   writeFileSync(path, "{");
-  assert.throws(() => startRecord(root, article()), /JSON として読めません/);
+  await assert.rejects(
+    async () => startRecord(root, article()),
+    /JSON として読めません/,
+  );
   assert.equal(readFileSync(path, "utf8"), "{");
   assert.equal(readdirSync(join(root, "records")).length, 1);
 });

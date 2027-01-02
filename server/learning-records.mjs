@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   fsyncSync,
+  lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { refuseXAccess } from "../src/x-access.mjs";
 
@@ -255,6 +256,17 @@ function writeDurably(path, data) {
   }
 }
 
+/** 本文が学習フォルダの外や、git に入る records/ へ出ないよう、リンクを断る。 */
+function assertFolders(root, ...more) {
+  for (const name of ["records", "sources", ...more]) {
+    const found = lstatSync(join(root, name), { throwIfNoEntry: false });
+    if (found && !found.isDirectory())
+      throw Error(
+        `学習フォルダの ${name} が、実際のフォルダではありません。リンクやファイルは使えません。何も書いていません。`,
+      );
+  }
+}
+
 /** 鍵を取って読み直し、検査に通った全体だけを置き換える。 */
 function rewriteRecord(root, id, change, replace = renameSync) {
   readRecord(root, id);
@@ -297,6 +309,7 @@ export function saveRecord(
   { now = () => new Date(), replace } = {},
 ) {
   const patch = parse(patchSchema, input, "保存する内容");
+  assertFolders(root);
   const added = [];
   const change = (current) => {
     if (current.revision !== patch.expectedRevision)
@@ -350,13 +363,41 @@ export function saveRecord(
   return { record: rewriteRecord(root, id, change, replace), added };
 }
 
+const hashedFile = (hash) => `sources/${hash}.txt`;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
-function sameFile(path, hash) {
-  try {
-    return sha256(readFileSync(path)) === hash;
-  } catch (error) {
-    if (error.code === "ENOENT") return false;
-    throw error;
+/** 本文を、検査した場所にだけ置く。リンクの先や、手で書いたかもしれない内容には書かない。 */
+function keepBody(root, work, file, bytes, hash) {
+  const path = join(root, file),
+    found = lstatSync(path, { throwIfNoEntry: false });
+  if (found) {
+    // ディスクへの同期は開発サーバー全体を止めるので、残っている本文は書き直さない。
+    if (found.isFile() && sha256(readFileSync(path)) === hash) return;
+    if (!found.isFile() || file !== hashedFile(hash))
+      throw Error(
+        `学習フォルダの ${file} が、記録した本文と違います。上書きしていません。中身を確かめ、要らなければ消してから、もう一度押してください。`,
+      );
+  }
+  writeDurably(join(work, "body"), bytes);
+  renameSync(join(work, "body"), path);
+}
+
+/** 記事 1 件の処理を、別の開発サーバーとも 1 つずつにする。作業場所の排他作成が鍵を兼ねる。 */
+async function lockArticle(root, key, wait) {
+  // 途中で落ちて本文が残っても git に入らないよう、対象外の sources/ の中に置く。
+  const name = `sources/.start-${key}`,
+    until = Date.now() + wait;
+  for (;;) {
+    try {
+      mkdirSync(join(root, name));
+      return join(root, name);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+    }
+    if (Date.now() >= until)
+      throw Error(
+        `この記事の別の保存が進行中か、途中で止まっています。前の記録は無事です。少し待っても続くなら、ほかの開発サーバーが保存中でないことを確かめ、学習フォルダの ${name} を消して、もう一度押してください。`,
+      );
+    await delay(50);
   }
 }
 
@@ -364,7 +405,12 @@ function sameFile(path, hash) {
  * 記事の 1 つの版から記録を始める。同じ版なら何も増やさず、新しい版なら既存の記録に足す。
  * 本文は sources/ だけに置き、記録には SHA-256 を残す。
  */
-export function startRecord(root, input, { now = () => new Date() } = {}) {
+export async function startRecord(
+  root,
+  input,
+  // 混んだディスクでは、本文と記録の同期に数秒かかる。
+  { now = () => new Date(), wait = 10_000 } = {},
+) {
   const {
     text: body,
     contentUrl,
@@ -373,19 +419,14 @@ export function startRecord(root, input, { now = () => new Date() } = {}) {
   for (const url of [article.url, contentUrl]) refuseXAccess(new URL(url));
   const bytes = Buffer.from(body),
     hash = sha256(bytes),
-    source = { ...article, hash, file: `sources/${hash}.txt` },
+    source = { ...article, hash, file: hashedFile(hash) },
     key = sha256(article.url).slice(0, 12),
     records = join(root, "records");
-  mkdirSync(records, { recursive: true });
-  mkdirSync(join(root, "sources"), { recursive: true });
-  // 途中で落ちて本文が残っても git に入らないよう、対象外の sources/ の中で組み立てる。
-  const work = mkdtempSync(join(root, "sources", ".start-"));
+  assertFolders(root);
+  for (const name of ["records", "sources"])
+    mkdirSync(join(root, name), { recursive: true });
+  const work = await lockArticle(root, key, wait);
   try {
-    // ディスクへの同期は開発サーバー全体を止めるので、残っている本文は書き直さない。
-    if (!sameFile(join(root, source.file), hash)) {
-      writeDurably(join(work, "body"), bytes);
-      renameSync(join(work, "body"), join(root, source.file));
-    }
     // 名前で見つければ、壊れた記録でも 2 件目を作らずに断れる。
     let id =
       readdirSync(records).find((name) => name.endsWith(`-${key}`)) ??
@@ -393,6 +434,7 @@ export function startRecord(root, input, { now = () => new Date() } = {}) {
         r.sources.some((s) => s.url === article.url),
       )?.id;
     if (id === undefined) {
+      keepBody(root, work, source.file, bytes, hash);
       const time = now(),
         at = time.toISOString(),
         // ID の日付は、オーナーが見る手元の日付にする。
@@ -429,19 +471,16 @@ export function startRecord(root, input, { now = () => new Date() } = {}) {
         join(work, id, "record.json"),
         JSON.stringify(record, null, 2) + "\n",
       );
-      try {
-        // フォルダごと置くので、別の開発サーバーと同時でも片方だけが成功する。
-        renameSync(join(work, id), join(records, id));
-        return { record, outcome: "created" };
-      } catch (error) {
-        if (!["ENOTEMPTY", "EEXIST"].includes(error.code)) throw error;
-      }
+      renameSync(join(work, id), join(records, id));
+      return { record, outcome: "created" };
     }
-    const known = (record) => record.sources.some((s) => s.hash === hash);
-    const current = readRecord(root, id);
-    if (known(current)) return { record: current, outcome: "exists" };
+    assertFolders(root, `records/${id}`);
+    const current = readRecord(root, id),
+      known = current.sources.filter((s) => s.hash === hash);
+    for (const { file } of known) keepBody(root, work, file, bytes, hash);
+    if (known.length) return { record: current, outcome: "exists" };
+    keepBody(root, work, source.file, bytes, hash);
     const record = rewriteRecord(root, id, (latest) => {
-      if (known(latest)) return latest;
       const sourceId = `s${Math.max(...latest.sources.map((s) => +s.id.slice(1))) + 1}`;
       return {
         ...latest,

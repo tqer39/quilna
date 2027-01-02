@@ -39,6 +39,11 @@ export async function startLearning(article: FeedArticle): Promise<string> {
     throw Error("開発サーバーに接続できません。");
   });
   await throwXRefusal(response);
+  // API は 127.0.0.1 で開いた画面だけを受ける。
+  if (response.status === 403)
+    throw Error(
+      `http://127.0.0.1:${location.port} で開き直してください。ほかのアドレスからは書き込めません。`,
+    );
   const result = await response.json().catch(() => null);
   if (!response.ok || !result)
     throw Error(result?.error ?? "開発サーバーの応答を確認できません。");

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -410,6 +411,12 @@ test("別の Git リポジトリの中の普通のフォルダでは、親に co
     /保存しました[\s\S]*注意: .*Git リポジトリの最上位/,
   );
   assert.equal(readRecord(root, "sample").attempts[0].answer, answer.answer);
+});
+
+test("本文の置き場所が記録へのリンクなら、save も断る", (t) => {
+  const root = folder(t, fixture());
+  symlinkSync(join(root, "records/sample"), join(root, "sources"));
+  refuses(root, patch(1, { attempts: [answer] }), /sources/);
 });
 
 test("検査のエラーに、入力された文字列を出さない", (t) => {
