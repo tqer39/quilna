@@ -349,6 +349,14 @@ export function saveRecord(
 }
 
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
+function sameFile(path, hash) {
+  try {
+    return sha256(readFileSync(path)) === hash;
+  } catch (error) {
+    if (error.code === "ENOENT") return false;
+    throw error;
+  }
+}
 
 /**
  * 記事の 1 つの版から記録を始める。同じ版なら何も増やさず、新しい版なら既存の記録に足す。
@@ -367,8 +375,11 @@ export function startRecord(root, input, { now = () => new Date() } = {}) {
   // 途中で落ちて本文が残っても git に入らないよう、対象外の sources/ の中で組み立てる。
   const work = mkdtempSync(join(root, "sources", ".start-"));
   try {
-    writeDurably(join(work, "body"), bytes);
-    renameSync(join(work, "body"), join(root, source.file));
+    // ディスクへの同期は開発サーバー全体を止めるので、残っている本文は書き直さない。
+    if (!sameFile(join(root, source.file), hash)) {
+      writeDurably(join(work, "body"), bytes);
+      renameSync(join(work, "body"), join(root, source.file));
+    }
     let id = readdirSync(records).find((name) => name.endsWith(`-${key}`));
     if (id === undefined) {
       const time = now(),

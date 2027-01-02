@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  statSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -126,6 +127,14 @@ test("新しい版は同じ記録に足し、終わった記録は読み直し�
     next: null,
   });
   assert.equal(startRecord(root, article()).outcome, "exists");
+  // 本文の書き込みはディスクの同期で開発サーバーを止めるので、残っていれば書き直さない。
+  const body = join(root, record.sources[0].file),
+    { ino } = statSync(body);
+  startRecord(root, article());
+  assert.equal(statSync(body).ino, ino);
+  writeFileSync(body, "壊れた本文");
+  startRecord(root, article());
+  assert.equal(readFileSync(body, "utf8"), "架空の本文");
   const changed = startRecord(root, article({ text: "直した架空の本文" }));
   assert.equal(changed.outcome, "updated");
   assert.equal(changed.record.id, record.id);

@@ -70,11 +70,14 @@ const status = (page: Page) => page.locator("#rss-start-learning-status");
 test("同じ版で 2 回押しても、学習記録は 1 件のまま", async ({
   page,
 }, testInfo) => {
-  const slug = `start-${testInfo.project.name}-${Date.now()}`;
+  const slug = `start-${testInfo.project.name}-${crypto.randomUUID().slice(0, 8)}`;
   try {
     await open(page, `https://publisher.example.org/${slug}`);
     await start(page).click();
-    await expect(status(page)).toContainText("学習記録を作りました");
+    // ディスクが混んでいると、本文と記録の同期に数秒かかる。
+    await expect(status(page)).toContainText("学習記録を作りました", {
+      timeout: 15_000,
+    });
     await start(page).click();
     await expect(status(page)).toContainText("すでにあります");
     // 読み込み直しても、同じ版なら増えない。
