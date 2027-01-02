@@ -1,11 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import {
-  prepareLearningFolder,
-  readStarted,
-  removeStarted,
-} from "./learning-folder.mjs";
-
-test.beforeEach(prepareLearningFolder);
+import { readStarted, removeStarted } from "./learning-folder.mjs";
 
 async function open(page: Page, url: string, imported = true) {
   await page.addInitScript(() =>
@@ -78,8 +72,10 @@ test("同じ版で 2 回押しても、学習記録は 1 件のまま", async ({
     await expect(status(page)).toContainText("学習記録を作りました", {
       timeout: 15_000,
     });
-    await start(page).click();
+    await start(page).focus();
+    await page.keyboard.press("Enter");
     await expect(status(page)).toContainText("すでにあります");
+    await expect(start(page)).toBeFocused();
     // 読み込み直しても、同じ版なら増えない。
     await page.reload();
     await start(page).click();

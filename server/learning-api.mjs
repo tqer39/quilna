@@ -30,7 +30,8 @@ export function learningMiddleware({ root = learningRoot } = {}) {
       }
       const folder = root();
       const { record, outcome } = startRecord(folder, article);
-      const git = outcome === "exists" ? null : await share(folder, record.id);
+      // 前に失敗した commit や push も、押し直せばやり直せる。
+      const git = await share(folder, record.id);
       return send(200, { id: record.id, outcome, git });
     } catch (error) {
       if (res.destroyed) return;

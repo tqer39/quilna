@@ -27,7 +27,8 @@ export async function startLearning(article: FeedArticle): Promise<string> {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      url: content.url,
+      url: article.url,
+      contentUrl: content.url,
       title: content.title.trim() || article.title,
       publishedAt: iso(content.info?.published || article.published),
       lastModified: (source && source.validators?.lastModified) || null,

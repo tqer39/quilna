@@ -17,6 +17,7 @@ import {
 import { createServer, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { learningMiddleware } from "../../server/learning-api.mjs";
 import {
   describeRecord,
@@ -28,9 +29,11 @@ import {
 
 const library = new URL("../../server/learning-records.mjs", import.meta.url)
   .href;
+const repository = fileURLToPath(new URL("../..", import.meta.url));
 // 記事はすべて架空。
 const article = (values = {}) => ({
   url: "https://publisher.example.org/posts/Sample-Article.html",
+  contentUrl: "https://publisher.example.org/posts/Sample-Article.html",
   title: "架空の\n記事",
   publishedAt: null,
   lastModified: null,
@@ -231,6 +234,12 @@ test("X の記事と、形の合わない記事を断り、何も書かない", 
     assert.equal(refused.status, 422, url);
     assert.deepEqual(refused.body, { error: "x-access-blocked" });
   }
+  // 短縮 URL から別のサイトへ移った記事も、X へ移った記事も断る。
+  for (const values of [
+    { url: "https://t.co/example" },
+    { contentUrl: "https://x.com/example/status/1" },
+  ])
+    assert.equal((await send(article(values))).status, 422);
   assert.equal((await send("{")).status, 400);
   assert.equal(
     (await send(article({ text: "a".repeat(1024 * 1024) }))).status,
@@ -260,7 +269,7 @@ test("学習フォルダを使えない理由を返し、個人のパスは返�
     else process.env.QUILNA_LEARNING_DIR = before;
   });
   const unset = await serve(t);
-  for (const value of ["", join(root, "missing"), process.cwd()]) {
+  for (const value of ["", join(root, "missing"), repository]) {
     process.env.QUILNA_LEARNING_DIR = value;
     const refused = await unset.send(article());
     assert.equal(refused.status, 409);
@@ -272,6 +281,24 @@ test("学習フォルダを使えない理由を返し、個人のパスは返�
   assert.equal(broken.status, 500);
   assert.match(broken.body.error, /EEXIST/);
   assert.ok(!broken.body.error.includes(root));
+});
+
+test("ボタン以外で作った ID の記録も、記事の URL で見つけて使う", (t) => {
+  const root = folder(t);
+  const { record } = startRecord(root, article());
+  const old = join(root, "records/sample");
+  mkdirSync(old);
+  writeFileSync(
+    join(old, "record.json"),
+    JSON.stringify({ ...record, id: "sample" }),
+  );
+  rmSync(join(root, "records", record.id), { recursive: true });
+  // 転送先が変わっても、同じ記事として扱う。
+  const moved = article({ contentUrl: "https://moved.example.org/a" });
+  assert.equal(startRecord(root, moved).outcome, "exists");
+  const changed = startRecord(root, { ...moved, text: "直した架空の本文" });
+  assert.equal(changed.record.id, "sample");
+  assert.equal(listRecords(root).records.length, 1);
 });
 
 test("壊れた記録には手を付けず、2 件目も作らない", (t) => {
@@ -302,7 +329,14 @@ test("作った記録だけを commit し、本文は git に入れない", asyn
     git("show", "--name-only", "--format=", "HEAD"),
     `records/${body.id}/record.json`,
   );
+  // 押し直せば、残っていた push だけをやり直す。
+  const remote = folder(t);
+  execFileSync("git", ["init", "-q", "--bare", remote]);
+  git("remote", "add", "origin", remote);
+  git("config", "push.autoSetupRemote", "true");
   const again = await send(article());
-  assert.equal(again.body.git, null);
+  assert.equal(again.body.outcome, "exists");
+  assert.match(again.body.git, /push しました/);
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
+  assert.equal(git("rev-parse", "HEAD"), git("rev-parse", "origin/main"));
 });

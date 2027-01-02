@@ -207,7 +207,11 @@ export async function feedReader(root: HTMLElement) {
   let epoch = 0;
   const importing = new Set<string>();
   let learningStarting = false;
-  let learningStart: { articleId: string; message: string } | null = null;
+  let learningStart: {
+    articleId: string;
+    text?: string;
+    message: string;
+  } | null = null;
   const documentAcquisition = new DocumentAcquisition();
   let addingArticle = false;
   let refreshInterval = readRefreshInterval();
@@ -1944,7 +1948,11 @@ export async function feedReader(root: HTMLElement) {
     if (learningStarting) return;
     learningStarting = true;
     const report = (message: string) => {
-      learningStart = { articleId: article.id, message };
+      learningStart = {
+        articleId: article.id,
+        text: article.content?.text,
+        message,
+      };
       render();
     };
     report("学習記録を作っています…");
@@ -2612,9 +2620,14 @@ export async function feedReader(root: HTMLElement) {
           () => void beginLearning(article),
         );
         learn.id = "rss-start-learning";
-        learn.disabled = learningStarting || importing.has(article.id);
+        learn.disabled = importing.has(article.id);
+        // disabled にするとキーボードの位置が失われる。二重の実行は beginLearning が防ぐ。
+        learn.setAttribute("aria-disabled", String(learningStarting));
         articleActions.append(learn);
-        if (learningStart?.articleId === article.id) {
+        if (
+          learningStart?.articleId === article.id &&
+          learningStart.text === article.content.text
+        ) {
           const status = el("p", learningStart.message, "rss-content-note");
           status.id = "rss-start-learning-status";
           status.setAttribute("role", "status");

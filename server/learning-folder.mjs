@@ -57,9 +57,13 @@ export async function share(root, id) {
     `records/${id}`,
     `:(exclude)records/${id}/.record.json.tmp`,
   ];
+  let committed = false;
   try {
     await git("add", ...paths);
-    await git("commit", "-m", `learn: ${id} を更新`, ...paths);
+    // 変更がないときの commit は失敗する。push だけをやり直せるようにする。
+    committed = !!(await git("diff", "--cached", "--name-only", ...paths))
+      .stdout;
+    if (committed) await git("commit", "-m", `learn: ${id} を更新`, ...paths);
   } catch {
     return "注意: commit できませんでした。記録はこの Mac に残っています。";
   }
@@ -68,5 +72,5 @@ export async function share(root, id) {
   } catch {
     return "注意: push できませんでした。commit はこの Mac に残っています。";
   }
-  return "commit して push しました。";
+  return committed ? "commit して push しました。" : "push しました。";
 }

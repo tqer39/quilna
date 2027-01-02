@@ -159,6 +159,8 @@ const patchSchema = z.strictObject({
 
 const startSchema = z.strictObject({
   ...sourceSchema.omit({ id: true, hash: true, file: true }).shape,
+  // 転送先。X の拒否だけに使い、記録は変わりにくい記事の URL で見分ける。
+  contentUrl: sourceSchema.shape.url,
   title: z
     .string()
     .transform((s) =>
@@ -363,8 +365,12 @@ function sameFile(path, hash) {
  * 本文は sources/ だけに置き、記録には SHA-256 を残す。
  */
 export function startRecord(root, input, { now = () => new Date() } = {}) {
-  const { text: body, ...article } = parse(startSchema, input, "記事");
-  refuseXAccess(new URL(article.url));
+  const {
+    text: body,
+    contentUrl,
+    ...article
+  } = parse(startSchema, input, "記事");
+  for (const url of [article.url, contentUrl]) refuseXAccess(new URL(url));
   const bytes = Buffer.from(body),
     hash = sha256(bytes),
     source = { ...article, hash, file: `sources/${hash}.txt` },
@@ -380,7 +386,12 @@ export function startRecord(root, input, { now = () => new Date() } = {}) {
       writeDurably(join(work, "body"), bytes);
       renameSync(join(work, "body"), join(root, source.file));
     }
-    let id = readdirSync(records).find((name) => name.endsWith(`-${key}`));
+    // 名前で見つければ、壊れた記録でも 2 件目を作らずに断れる。
+    let id =
+      readdirSync(records).find((name) => name.endsWith(`-${key}`)) ??
+      listRecords(root).records.find((r) =>
+        r.sources.some((s) => s.url === article.url),
+      )?.id;
     if (id === undefined) {
       const time = now(),
         at = time.toISOString(),
