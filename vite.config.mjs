@@ -11,6 +11,7 @@ import { stat } from "node:fs/promises";
 import { watch } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { feedMiddleware } from "./server/feed-fetch.mjs";
+import { learningMiddleware } from "./server/learning-api.mjs";
 
 export default defineConfig(() => {
   let registeringServer;
@@ -253,6 +254,12 @@ export default defineConfig(() => {
         name: "local-rss",
         configureServer(server) {
           server.middlewares.use(feedMiddleware());
+        },
+      },
+      {
+        name: "local-learning",
+        configureServer(server) {
+          server.middlewares.use(learningMiddleware());
         },
       },
     ],

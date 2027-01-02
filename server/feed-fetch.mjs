@@ -1,3 +1,4 @@
+import { localRequestRefusal, sendJSON } from "./local-request.mjs";
 import {
   articleImageAccept,
   articleImageData,
@@ -309,25 +310,9 @@ export function feedMiddleware({
   let active = 0;
   return async (req, res, next) => {
     if (req.url?.split("?")[0] !== "/api/feeds/fetch") return next();
-    const send = (code, body) => {
-      res.writeHead(code, {
-        "Content-Type": "application/json; charset=utf-8",
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      });
-      res.end(JSON.stringify(body));
-    };
-    if (
-      !/^127\.0\.0\.1:\d+$/.test(req.headers.host ?? "") ||
-      req.headers.origin !== `http://${req.headers.host}` ||
-      !["127.0.0.1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress) ||
-      req.headers["x-forwarded-for"] ||
-      req.headers["x-forwarded-host"]
-    )
-      return send(403, { error: "origin" });
-    if (req.method !== "POST") return send(405, { error: "method" });
-    if (req.headers["content-type"] !== "application/json")
-      return send(415, { error: "json" });
+    const send = (code, body) => sendJSON(res, code, body);
+    const refusal = localRequestRefusal(req);
+    if (refusal) return send(...refusal);
     // サムネイルの2件が加わっても、更新・記事・アイコンの取得を妨げない。
     if (active >= 6) return send(429, { error: "busy" });
     active++;

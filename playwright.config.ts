@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { browserLearningFolder } from "./tests/browser/learning-folder.mjs";
 export default defineConfig({
   testDir: "tests/browser",
   workers: 2,
@@ -10,6 +11,8 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
+    // 手元の環境変数を引き継がず、本物の学習記録にテストの記録を混ぜない。
+    env: { QUILNA_LEARNING_DIR: browserLearningFolder },
     command: "node scripts/browser-dev-server.mjs 5197",
     wait: { stdout: /QUILNA_BROWSER_SERVER_READY 5197\b/ },
     reuseExistingServer: false,
