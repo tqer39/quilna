@@ -270,6 +270,7 @@ function assertFolders(root, ...more) {
 /** 鍵を取って読み直し、検査に通った全体だけを置き換える。 */
 function rewriteRecord(root, id, change, replace = renameSync) {
   readRecord(root, id);
+  assertFolders(root, `records/${id}`);
   const path = recordPath(root, id),
     temporary = join(root, "records", id, ".record.json.tmp");
   // 一時ファイルの排他作成を鍵に兼ね、2 つのチャットの同時保存で片方を失わせない。
@@ -283,11 +284,15 @@ function rewriteRecord(root, id, change, replace = renameSync) {
     );
   }
   try {
-    const record = parse(
-      recordSchema,
-      change(readRecord(root, id)),
-      "保存する内容",
-    );
+    const current = readRecord(root, id),
+      changed = change(current);
+    if (changed === current) {
+      closeSync(file);
+      file = undefined;
+      rmSync(temporary);
+      return current;
+    }
+    const record = parse(recordSchema, changed, "保存する内容");
     writeFileSync(file, JSON.stringify(record, null, 2) + "\n");
     fsyncSync(file);
     closeSync(file);
@@ -309,7 +314,6 @@ export function saveRecord(
   { now = () => new Date(), replace } = {},
 ) {
   const patch = parse(patchSchema, input, "保存する内容");
-  assertFolders(root);
   const added = [];
   const change = (current) => {
     if (current.revision !== patch.expectedRevision)
@@ -363,6 +367,12 @@ export function saveRecord(
   return { record: rewriteRecord(root, id, change, replace), added };
 }
 
+// 読書画面の sourceURL と同じく、フラグメントだけの違いは同じ記事とする。
+function withoutFragment(value) {
+  const url = new URL(value);
+  url.hash = "";
+  return url.href;
+}
 const hashedFile = (hash) => `sources/${hash}.txt`;
 const sha256 = (data) => createHash("sha256").update(data).digest("hex");
 /** 本文を、検査した場所にだけ置く。リンクの先や、手で書いたかもしれない内容には書かない。 */
@@ -417,6 +427,7 @@ export async function startRecord(
     ...article
   } = parse(startSchema, input, "記事");
   for (const url of [article.url, contentUrl]) refuseXAccess(new URL(url));
+  article.url = withoutFragment(article.url);
   const bytes = Buffer.from(body),
     hash = sha256(bytes),
     source = { ...article, hash, file: hashedFile(hash) },
@@ -431,7 +442,7 @@ export async function startRecord(
     let id =
       readdirSync(records).find((name) => name.endsWith(`-${key}`)) ??
       listRecords(root).records.find((r) =>
-        r.sources.some((s) => s.url === article.url),
+        r.sources.some((s) => withoutFragment(s.url) === article.url),
       )?.id;
     if (id === undefined) {
       keepBody(root, work, source.file, bytes, hash);
@@ -480,7 +491,13 @@ export async function startRecord(
     for (const { file } of known) keepBody(root, work, file, bytes, hash);
     if (known.length) return { record: current, outcome: "exists" };
     keepBody(root, work, source.file, bytes, hash);
+    let outcome = "updated";
     const record = rewriteRecord(root, id, (latest) => {
+      // 手で作った記録に URL が複数あると、記事の排他が分かれる。記録の鍵の中で確かめ直す。
+      if (latest.sources.some((s) => s.hash === hash)) {
+        outcome = "exists";
+        return latest;
+      }
       const sourceId = `s${Math.max(...latest.sources.map((s) => +s.id.slice(1))) + 1}`;
       return {
         ...latest,
@@ -493,7 +510,7 @@ export async function startRecord(
           `元の記事 ${sourceId} の本文を読み、前の版との違いを確かめる`,
       };
     });
-    return { record, outcome: "updated" };
+    return { record, outcome };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

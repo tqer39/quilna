@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -18,6 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -204,28 +205,23 @@ test("別の開発サーバーと同時でも、記録は 1 件のまま", async
 });
 
 // 別の開発サーバーが割り込む時点を、日時を決めるところに固定する。
-function interrupted(root, value, other) {
+// 記録の ID は手元の日付を使うので、時計も手元の時刻で決める。
+async function interrupted(root, value) {
   let second;
-  const first = startRecord(root, value, {
+  const first = await startRecord(root, value, {
     now() {
-      second ??= Promise.resolve(
-        startRecord(root, value, { now: () => new Date(other) }),
-      );
-      return new Date("2026-01-01T12:00:00Z");
+      second ??= startRecord(root, value, {
+        now: () => new Date(2026, 0, 2, 0, 0),
+      });
+      return new Date(2026, 0, 1, 23, 59);
     },
   });
-  return Promise.resolve(first).then(async (r) => [
-    r.outcome,
-    (await second).outcome,
-  ]);
+  return [first.outcome, (await second).outcome];
 }
 
 test("日付をまたいで同時に始めても、記録は 1 件のまま", async (t) => {
   const root = folder(t);
-  assert.deepEqual(await interrupted(root, article(), "2026-01-03T12:00:00Z"), [
-    "created",
-    "exists",
-  ]);
+  assert.deepEqual(await interrupted(root, article()), ["created", "exists"]);
   const { records } = listRecords(root);
   assert.equal(records.length, 1);
   assert.match(records[0].id, /^2026-01-01-/);
@@ -235,13 +231,87 @@ test("同じ新しい版を同時に足しても、片方だけが足し、も�
   const root = folder(t);
   await startRecord(root, article());
   const changed = article({ text: "直した架空の本文" });
-  assert.deepEqual(await interrupted(root, changed, "2026-01-03T12:00:00Z"), [
-    "updated",
-    "exists",
-  ]);
+  assert.deepEqual(await interrupted(root, changed), ["updated", "exists"]);
   const [record] = listRecords(root).records;
   assert.equal(record.revision, 2);
   assert.equal(record.sources.length, 2);
+});
+
+test("URL が 2 つある記録に、同じ新しい版を別々の URL から同時に足しても 1 回だけ", async (t) => {
+  const root = folder(t);
+  const { record } = await startRecord(root, article());
+  const other = { url: "https://publisher.example.org/other" };
+  writeFileSync(
+    join(root, "records", record.id, "record.json"),
+    JSON.stringify({
+      ...record,
+      sources: [
+        ...record.sources,
+        { ...record.sources[0], ...other, id: "s2", hash: "a".repeat(64) },
+      ],
+    }),
+  );
+  const text = "直した架空の本文";
+  // 記録の鍵を取る直前に、別の開発サーバーが同じ版を足し終える。
+  const openSync = fs.openSync;
+  let child;
+  t.mock.method(fs, "openSync", (path, ...rest) => {
+    if (!child && String(path).endsWith(".record.json.tmp"))
+      child = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { startRecord } from ${JSON.stringify(library)};
+           console.log((await startRecord(${JSON.stringify(root)}, ${JSON.stringify(article({ ...other, text }))})).outcome);`,
+        ],
+        { encoding: "utf8" },
+      );
+    return openSync(path, ...rest);
+  });
+  syncBuiltinESMExports();
+  let outcome;
+  try {
+    ({ outcome } = await startRecord(root, article({ text })));
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.equal(child.stdout, "updated\n");
+  assert.equal(outcome, "exists");
+  const current = readRecord(root, record.id);
+  assert.equal(current.revision, 2);
+  assert.equal(current.sources.length, 3);
+  assert.deepEqual(readdirSync(join(root, "records", record.id)), [
+    "record.json",
+  ]);
+});
+
+test("URL のフラグメントだけが違う記事は、同じ記録として扱う", async (t) => {
+  const root = folder(t);
+  const { url } = article();
+  const { record } = await startRecord(root, article({ url: `${url}#one` }));
+  assert.equal(record.sources[0].url, url);
+  for (const value of [`${url}#two`, url])
+    assert.equal(
+      (await startRecord(root, article({ url: value }))).outcome,
+      "exists",
+    );
+  // 手で作った記録の側にフラグメントがあっても見つける。
+  const manual = `${url}?manual`;
+  mkdirSync(join(root, "records/sample"));
+  writeFileSync(
+    join(root, "records/sample/record.json"),
+    JSON.stringify({
+      ...record,
+      id: "sample",
+      sources: [{ ...record.sources[0], url: `${manual}#old` }],
+    }),
+  );
+  const found = await startRecord(root, article({ url: manual }));
+  assert.equal(found.outcome, "exists");
+  assert.equal(found.record.id, "sample");
+  assert.equal(listRecords(root).records.length, 2);
 });
 
 test("止まったままの作業があれば、待つのをやめて消し方を伝える", async (t) => {
@@ -498,4 +568,32 @@ test("作った記録だけを commit し、本文は git に入れない", asyn
   assert.match(again.body.git, /push しました/);
   assert.equal(git("rev-list", "--count", "HEAD"), "1");
   assert.equal(git("rev-parse", "HEAD"), git("rev-parse", "origin/main"));
+});
+
+test("ブラウザテストは、外から渡された学習フォルダを使わない", (t) => {
+  const real = folder(t);
+  const helper = new URL("../browser/learning-folder.mjs", import.meta.url)
+    .href;
+  // 起動側と、そこから起動される worker を模す。
+  const worker = `import { browserLearningFolder } from ${JSON.stringify(helper)}; console.log(browserLearningFolder);`;
+  const { stdout, stderr } = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { spawnSync } from "node:child_process";
+       ${worker}
+       process.stdout.write(spawnSync(process.execPath, ["--input-type=module", "-e", ${JSON.stringify(worker)}], { encoding: "utf8" }).stdout);`,
+    ],
+    {
+      encoding: "utf8",
+      env: { ...process.env, QUILNA_BROWSER_LEARNING_DIR: real },
+    },
+  );
+  const [main, received] = stdout.trim().split("\n");
+  assert.ok(main, stderr);
+  assert.notEqual(main, real);
+  assert.equal(received, main);
+  assert.equal(existsSync(main), false);
+  assert.equal(existsSync(real), true);
 });

@@ -419,6 +419,14 @@ test("本文の置き場所が記録へのリンクなら、save も断る", (t)
   refuses(root, patch(1, { attempts: [answer] }), /sources/);
 });
 
+test("記録のフォルダがリンクなら、save はその先を書き換えない", (t) => {
+  const root = folder(t),
+    outside = folder(t, fixture());
+  mkdirSync(join(root, "records"));
+  symlinkSync(join(outside, "records/sample"), join(root, "records/sample"));
+  refuses(root, patch(1, { attempts: [answer] }), /records\/sample が、実際の/);
+});
+
 test("検査のエラーに、入力された文字列を出さない", (t) => {
   const marker = "個人の目印",
     root = folder(t, fixture());

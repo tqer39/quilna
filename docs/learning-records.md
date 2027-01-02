@@ -17,7 +17,7 @@ records/<id>/note.md       summary and organized notes (not read by these comman
 sources/                   article text; exclude it from Git in the private folder
 ```
 
-Put `/sources/` and `.record.json.tmp` in the private folder's `.gitignore`. `records` and `sources` must be real directories inside that folder. If either is a link, the button and `save` refuse, so that article text cannot leave the folder or enter Git.
+Put `/sources/` and `.record.json.tmp` in the private folder's `.gitignore`. `records` and `sources` must be real directories inside that folder. If either of them, or the target `records/<id>`, is a link, the button and `save` refuse, so that article text cannot leave the folder or enter Git.
 
 ## Starting from an article
 
@@ -29,9 +29,10 @@ QUILNA_LEARNING_DIR=/absolute/path/to/private/folder npm run dev
 
 On an article whose text has been imported, press 「この記事で学ぶ」. It writes the original text to `sources/` and creates a record without questions. The record holds the article's URL, title, dates, and the SHA-256 of the text.
 
-- Pressing it again for the same text keeps one record, even from two development servers at once. Articles are matched by URL. If a record you named by hand is broken and its URL cannot be read, a second record is created.
+- Pressing it again for the same text keeps one record, even from two development servers at once. Articles are matched by URL without the `#` fragment. If a record you named by hand is broken and its URL cannot be read, a second record is created.
 - Pressing it again for the same text restores missing text at the `file` path in the record. If a hand-named file with different content, or a link, is at that path, it refuses instead of overwriting.
-- If it is killed midway, `sources/.start-…` remains and only that article is refused from then on. The page names the folder to delete.
+- If it is killed while writing the record and text (between taking and releasing the article's lock), `sources/.start-…` remains and only that article is refused from then on. The page names the folder to delete. Being killed during the Git step that follows does not leave it.
+- To resume by saying 「続き」 (continue) in a chat, put instructions to run `show` in the private folder itself, for example in its `CLAUDE.md`.
 - If the text has changed, the new version is added to the same record. Past answers stay as they are.
 - X articles are refused. Articles without imported text do not show the button.
 - This API exists only in the development server. It accepts requests only from `127.0.0.1` and the same page; deployed builds contain neither the button nor the API.

@@ -2624,11 +2624,15 @@ export async function feedReader(root: HTMLElement) {
         // disabled にするとキーボードの位置が失われる。二重の実行は beginLearning が防ぐ。
         learn.setAttribute("aria-disabled", String(learningStarting));
         articleActions.append(learn);
-        if (
+        const learningMessage =
           learningStart?.articleId === article.id &&
           learningStart.text === article.content.text
-        ) {
-          const status = el("p", learningStart.message, "rss-content-note");
+            ? learningStart.message
+            : learningStarting
+              ? "ほかの記事の学習記録を作っています。終わると押せます。"
+              : "";
+        if (learningMessage) {
+          const status = el("p", learningMessage, "rss-content-note");
           status.id = "rss-start-learning-status";
           status.setAttribute("role", "status");
           articleNode.append(status);

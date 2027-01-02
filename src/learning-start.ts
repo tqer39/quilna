@@ -20,7 +20,8 @@ export async function startLearning(article: FeedArticle): Promise<string> {
   const versionId = content.document?.versionId;
   const source =
     versionId &&
-    (await documentSources(article.url)).find(
+    // 更新日時は参考情報なので、読めなくても本文から始められるようにする。
+    (await documentSources(article.url).catch(() => [])).find(
       (s) => s.currentVersionId === versionId,
     );
   const response = await fetch("/api/learning/start", {

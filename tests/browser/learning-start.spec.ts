@@ -26,27 +26,31 @@ async function open(page: Page, url: string, imported = true, origin = "") {
       const db = await openFeedLibrary();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction("articles", "readwrite");
-        tx.objectStore("articles").put({
-          id: "a",
-          title: "架空の記事",
-          url,
-          feedUrl: "",
-          published: "2026-10-29T00:00:00Z",
-          fetchedAt: "2026-10-30T00:00:00Z",
-          body: "架空の概要。",
-          read: true,
-          saved: true,
-          ...(imported && {
-            content: {
-              text: "架空の本文。",
-              title: "架空の記事",
-              url,
-              language: "ja",
-              fetchedAt: "2026-10-30T00:00:00Z",
-              codeRanges: [],
-            },
-          }),
-        });
+        for (const [id, title, address] of [
+          ["a", "架空の記事", url],
+          ["b", "別の架空の記事", "https://publisher.example.org/second"],
+        ])
+          tx.objectStore("articles").put({
+            id,
+            title,
+            url: address,
+            feedUrl: "",
+            published: "2026-10-29T00:00:00Z",
+            fetchedAt: "2026-10-30T00:00:00Z",
+            body: "架空の概要。",
+            read: true,
+            saved: true,
+            ...(imported && {
+              content: {
+                text: "架空の本文。",
+                title,
+                url: address,
+                language: "ja",
+                fetchedAt: "2026-10-30T00:00:00Z",
+                codeRanges: [],
+              },
+            }),
+          });
         tx.oncomplete = () => resolve();
         tx.onerror = tx.onabort = () => reject(tx.error);
       });
@@ -121,4 +125,35 @@ test("localhost で開いていれば、127.0.0.1 で開くよう案内する", 
   );
   await start(page).click();
   await expect(status(page)).toContainText(`${baseURL} で開き直して`);
+});
+
+test("別の記事を処理している間は、押せない理由を出す", async ({ page }) => {
+  await open(page, "https://publisher.example.org/first");
+  let finish = () => {};
+  const finished = new Promise<void>((resolve) => (finish = resolve));
+  let requests = 0;
+  await page.route("**/api/learning/start", async (route) => {
+    requests++;
+    await finished;
+    await route.fulfill({
+      json: { id: "sample", outcome: "created", git: null },
+    });
+  });
+  await start(page).click();
+  await expect(status(page)).toContainText("学習記録を作っています");
+  await page.getByRole("button", { name: "← 記事一覧へ" }).first().click();
+  await page
+    .getByRole("button", { name: "別の架空の記事", exact: true })
+    .click();
+  await expect(status(page)).toContainText(
+    "ほかの記事の学習記録を作っています",
+  );
+  // aria-disabled の間、click は有効になるのを待つので、キーボードで押す。
+  await start(page).press("Enter");
+  expect(requests).toBe(1);
+  finish();
+  await expect(status(page)).toHaveCount(0);
+  await start(page).click();
+  await expect(status(page)).toContainText("学習記録を作りました");
+  expect(requests).toBe(2);
 });
